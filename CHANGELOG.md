@@ -15,6 +15,7 @@
 
 ### 变更
 
+- **GitHub Release 安装包**：以 Release 附件形式提供 `Quill-0.1.2-macOS-universal.zip`（约 7 MB，arm64 + x86_64 通用，ad-hoc 签名、未公证，首次打开需右键「打开」）；README 新增「下载安装（Universal 版）」说明与 SHA-256 校验方式；仓库本身仍只提交源码。
 - **数据格式版本化**：新增 `FormatVersion`（`work.json` / `project.json` / `*.qwdoc.json` 记录 `schemaVersion`）。旧版 Quill 遇到**比自身更新**的工程包、写作项目或正文会直接拒绝打开并提示升级，避免把新格式写坏；版本过旧则提示先迁移。格式版本不兼容只提示、不会生成多余的 `.corrupt` 备份；后续格式变更将在同一版本内提供自动迁移。
 - **Universal 二进制（Apple silicon + Intel）**：`scripts/build_app.sh` 默认产出 `arm64 + x86_64` 通用二进制——装有完整 Xcode 时单次多架构构建，只有 Command Line Tools 时自动分别构建两种架构再用 `lipo` 合成；Intel Mac 无需 Rosetta 即可运行，打包后自动校验架构。
 - **开源发布范围收口**：`.gitignore` 排除宣介与制作素材（`宣介视频/`、`Untitled.md`），仓库只保留源码、测试、脚本、CI 与文档；首次提交前配置仓库级匿名提交身份，避免个人邮箱进入公开提交历史。

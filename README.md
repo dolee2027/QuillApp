@@ -9,7 +9,7 @@ Quill（羽毛笔）是一款本地优先的 macOS 长篇写作软件：既有 S
 > - 这是项目的第一个可用版本，功能仍在快速演进，**`.qwproj` 工程包内部结构与 `.qwdoc.json` 正文格式在 1.0 之前仍可能调整**；请不要把工程包当作长期归档格式依赖。
 > - 为此每个工程包（`work.json`）、写作项目（`project.json`）与正文文件都记录 `schemaVersion`：**旧版 Quill 遇到比自身更新的工程会直接拒绝打开并提示升级**，不会被写坏；格式变更时 Quill 会提供自动迁移。
 > - 长篇写作请定期备份：工程包整体拷贝即可迁移（索引、快照与资料都在包内），另外 `文件 → 历史快照…`（`⇧⌘H`）保留最近 20 份修改前快照可回滚。
-> - 已知问题与后续计划见文末「已知限制与后续」，也欢迎在仓库 Issue 里反馈；当前尚未提供签名与公证的二进制发行版，请自行构建或使用源码运行（见「构建与运行」）。
+> - 已知问题与后续计划见文末「已知限制与后续」，也欢迎在仓库 Issue 里反馈；Releases 提供的二进制为 ad-hoc 签名、未经 Apple 公证，首次打开需右键「打开」（详见「下载安装」），也可按「构建与运行」自行编译。
 
 ## 功能一览
 
@@ -67,6 +67,19 @@ Quill（羽毛笔）是一款本地优先的 macOS 长篇写作软件：既有 S
   - 改写建议以 diff 展示，带「采用 / 忽略 / 重新生成」；采用后进入原生撤销栈，`⌘Z` 可撤销；正文变化后旧建议自动失效。
   - 协作模式：光标在段落停留 0.9 秒后，后台检索最多 3 条相关资料，在右下角显示「材料 · N」；点击展开材料卡片，可「查看原文」或「插入引用」。
   - 设置 →「AI 写作模型」内置常见厂商预设：OpenAI、Anthropic Claude、DeepSeek、通义千问（百炼）、智谱 GLM、Kimi、豆包（火山方舟）、硅基流动、Google Gemini、Ollama 本地与自定义 OpenAI 兼容；选中后自动填好协议、Base URL 与常用模型列表，一般只需粘贴 API Key，并可点「测试连接」验证。可保存多套模型配置并随时切换，每套配置的 API Key 只保存在本机钥匙串（重新打开时明确显示「已保存 API Key」并可清除）。给 AI 的上下文由正文按需渲染为 Markdown，不额外落盘。
+
+## 下载安装（Universal 版）
+
+不想自己编译的话，到本仓库的 **[Releases](https://github.com/dolee2027/QuillApp/releases)** 页面下载 `Quill-0.1.2-macOS-universal.zip`（约 7 MB，**Apple silicon + Intel 通用二进制**，macOS 14+）：
+
+1. 下载后双击解压，把 `Quill.app` 拖进「应用程序」文件夹。
+2. 首次打开：当前版本是 **ad-hoc 签名、尚未经过 Apple 公证**，macOS 会提示无法验证开发者——请**右键点击 `Quill.app` → 打开**（或在「系统设置 → 隐私与安全性」里点「仍要打开」）。若系统提示「Quill 已损坏，无法打开」，在终端执行：
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Quill.app
+   ```
+3. 可选校验：`shasum -a 256 Quill-0.1.2-macOS-universal.zip`，对照 Release 说明中公布的 SHA-256。
+
+> 仓库本身只提交源码，不提交 `.app` 二进制；安装包以 GitHub Release 附件形式发布。
 
 ## 构建与运行
 
@@ -247,4 +260,4 @@ TRADEMARK.md             # Quill 名称、图标与标识的商标使用说明
 - 当前仅支持 macOS 14+；`build_app.sh` 产出 Universal（arm64 + x86_64）二进制，Apple Silicon 与 Intel Mac 均可直接运行；CI 在 macOS runner 上运行。Windows 版本计划复用 `QuietWriteCore` 与相同的文件格式，重写编辑器壳。
 - 导入目前支持 Markdown / TXT，不支持图片与 `.docx` / PDF 导入；暂无脚注 / 尾注面板与 PDF 批注导入；表格支持增删行列，暂不支持合并 / 拆分单元格与调整列宽（单元格结构已按 `rowSpan` / `columnSpan` 建模，后续可扩展）；导出 Markdown 时图片以相对路径 `![图片](assets/文件名)` 引用，需要连同 `assets/` 一起复制。
 - 系统全屏（绿色按钮）已停用，专注模式就是唯一全屏形态。
-- 当前发行物为 **ad-hoc 签名**的自构建应用，尚未做 Apple 签名与公证；这是早期版本的重要限制，请自行构建并保留来源校验（`scripts/build_app.sh` 内置 Info.plist 校验与发布卫生检查）。
+- 当前发行物为 **ad-hoc 签名**（未做 Apple Developer ID 签名与公证），首次打开需右键「打开」或去掉隔离属性；这是早期版本的重要限制。配置 Developer ID 后可改用 `codesign` + `notarytool` 公证以消除该提示；`scripts/build_app.sh` 内置 Info.plist 校验、发布卫生检查与 Universal 架构校验。
