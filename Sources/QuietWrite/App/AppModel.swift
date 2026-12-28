@@ -218,7 +218,7 @@ final class AppModel: ObservableObject {
     let noteEditor = EditorController()
     let focus = FocusController()
     var layout: LibraryLayout
-    private var settingsStore: SettingsStore
+    var settingsStore: SettingsStore
     var projectStore: ProjectStore?
     var researchStore: ResearchStore
     private var indexService: IndexService?
@@ -232,6 +232,7 @@ final class AppModel: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var outlineSaveTask: Task<Void, Never>?
     private var noteSaveTask: Task<Void, Never>?
+    var projectionTask: Task<Void, Never>?
     private var ambientTask: Task<Void, Never>?
     var aiTask: Task<Void, Never>?
     /// 测试用：注入假的聊天模型；正式运行保持 nil。
@@ -764,6 +765,7 @@ final class AppModel: ObservableObject {
             if announce && (currentProject != nil || projects.isEmpty) {
                 statusText = LF("已打开工程「%@」", info.name)
             }
+            scheduleProjectionSync()
         } catch {
             statusText = LF("打开工程失败：%@", error.localizedDescription)
         }
@@ -961,6 +963,7 @@ final class AppModel: ObservableObject {
             statusText = "已保存"
             reportStorageIssues(docIssues)
             showWelcome = false
+            scheduleProjectionSync()
         } catch {
             let issue = store.loadIssues.last?.summary
             let detail = issue ?? error.localizedDescription
@@ -1114,6 +1117,7 @@ final class AppModel: ObservableObject {
         outlineSaveTask?.cancel()
         outlineSaveTask = nil
         try? projectStore?.saveOutline(outline)
+        scheduleProjectionSync()
     }
 
     private func scheduleOutlineSave() {
@@ -1211,7 +1215,7 @@ final class AppModel: ObservableObject {
         (workspace == .writing && hasActiveSession) || isNoteWorkspace
     }
 
-    private var citationLabelMap: [String: String] {
+    var citationLabelMap: [String: String] {
         var map: [String: String] = [:]
         for note in notes {
             let page = note.page.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1469,6 +1473,7 @@ final class AppModel: ObservableObject {
                 sectionDocs[sid] = doc
                 try store.saveDoc(doc, sectionID: sid)
             }
+            scheduleProjectionSync()
             if let snapshotError {
                 statusText = LF("已保存（快照失败：%@）", snapshotError)
             } else {
@@ -1599,6 +1604,7 @@ final class AppModel: ObservableObject {
         }
         reportStorageIssues(researchStore.loadIssues)
         refreshIndexStats()
+        scheduleProjectionSync()
     }
 
     func selectResearchProject(_ id: String) {
@@ -1890,6 +1896,7 @@ final class AppModel: ObservableObject {
             }
             notes.sort { $0.createdAt > $1.createdAt }
             scheduleReindex(note: saved)
+            scheduleProjectionSync()
             statusText = "已保存"
         } catch {
             statusText = LF("资料保存失败：%@", error.localizedDescription)

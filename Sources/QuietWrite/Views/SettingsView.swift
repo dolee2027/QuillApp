@@ -23,6 +23,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case ollama
     case embedding
     case index
+    case projection
     case library
 
     var id: String { rawValue }
@@ -35,6 +36,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .ollama: return L("Ollama 本地模型")
         case .embedding: return L("嵌入与检索")
         case .index: return L("资料索引")
+        case .projection: return L("Markdown 投影")
         case .library: return L("文库位置")
         }
     }
@@ -47,6 +49,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .ollama: return "server.rack"
         case .embedding: return "magnifyingglass.circle"
         case .index: return "internaldrive"
+        case .projection: return "doc.text"
         case .library: return "folder"
         }
     }
@@ -116,6 +119,7 @@ struct SettingsView: View {
                         case .ollama: ollamaSection
                         case .embedding: embeddingSection
                         case .index: indexSection
+                        case .projection: projectionSection
                         case .library: librarySection
                         }
                     }
@@ -1008,6 +1012,66 @@ struct SettingsView: View {
         }
     }
 
+    private var projectionSection: some View {
+        SettingsSection(title: L("Markdown 投影"),
+                        subtitle: L("把工程包内的小节与资料自动镜像为普通 .md 文件，便于 Git 版本控制、外部阅读与格式兜底。正文真源仍是 .qwdoc.json，投影单向输出、绝不反向覆盖。")) {
+            VStack(alignment: .leading, spacing: 10) {
+                toggleRow(L("自动维护 Markdown 投影"),
+                          subtitle: L("保存正文、调整大纲或资料后自动增量更新；内容未变的文件不会重写。"),
+                          isOn: projectionBinding(\.enabled))
+                toggleRow(L("同时投影资料区"),
+                          subtitle: L("资料按资料项目与文件夹输出为 .md。"),
+                          isOn: projectionBinding(\.includeResearch))
+                toggleRow(L("每份文件开头加一级标题"),
+                          isOn: projectionBinding(\.includeTitle))
+                Divider()
+                Text(L("当前投影位置"))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                Text(model.projectionRootPath())
+                    .font(.system(size: 11.5))
+                    .foregroundColor(model.theme.secondaryText)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.theme.hairline, lineWidth: 1))
+                HStack(spacing: 6) {
+                    SmallActionButton(title: L("选择外部目录…")) {
+                        chooseProjectionDirectory()
+                    }
+                    SmallActionButton(title: L("放回工程包内")) {
+                        var p = model.settings.projection
+                        p.externalDirectory = nil
+                        model.updateProjectionSettings(p)
+                    }
+                    SmallActionButton(title: L("立即同步")) {
+                        model.syncProjectionNow(showFeedback: true)
+                    }
+                    Spacer()
+                }
+                Text(L("指向 Git 仓库或 iCloud Drive 目录，即可获得版本历史、多机同步与外部备份；Quill 只管理其中「Quill投影」子目录，不会动你自己的文件。"))
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func projectionBinding<T>(_ keyPath: WritableKeyPath<ProjectionSettings, T>) -> Binding<T> {
+        Binding(
+            get: { model.settings.projection[keyPath: keyPath] },
+            set: { newValue in
+                var p = model.settings.projection
+                p[keyPath: keyPath] = newValue
+                model.updateProjectionSettings(p)
+            }
+        )
+    }
+
     // MARK: - Helpers
 
     private func settingBinding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
@@ -1148,6 +1212,26 @@ struct SettingsView: View {
         panel.directoryURL = model.libraryRoot.deletingLastPathComponent()
         if panel.runModal() == .OK, let url = panel.url {
             model.setLibraryRoot(url)
+        }
+    }
+
+    private func chooseProjectionDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = L("选择")
+        panel.message = L("选择一个外部文件夹存放 Markdown 投影（例如 Git 仓库或 iCloud Drive 目录）")
+        if let current = model.settings.projection.externalDirectory {
+            panel.directoryURL = URL(fileURLWithPath: current, isDirectory: true)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            var p = model.settings.projection
+            p.externalDirectory = url.path
+            p.enabled = true
+            model.updateProjectionSettings(p)
+            model.syncProjectionNow(showFeedback: true)
         }
     }
 }

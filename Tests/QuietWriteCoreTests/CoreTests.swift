@@ -1318,6 +1318,91 @@ struct SettingsTests {
         #expect(project.loadIssues.first?.backup == nil)
         #expect(project.loadIssues.first?.reason.contains("格式版本") == true)
     }
+
+    @Test func markdownProjectionIsIncrementalAndSafeWithExternalFolder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qw-projection-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let work = try WorkStore.create(in: root, name: "投影工程")
+        let package = try #require(work.packageURL)
+        let layout = LibraryLayout(workPackage: package)
+        let project = try ProjectStore.create(in: layout, name: "书稿")
+
+        let sections = [
+            OutlineNode(id: "s1", title: "开场", kind: .section),
+            OutlineNode(id: "s2", title: "引文", kind: .section),
+        ]
+        let outline = [
+            OutlineNode(id: "v1", title: "第一卷", kind: .folder, children: sections)
+        ]
+        try project.saveOutline(outline)
+        let doc1 = RichDoc(paragraphs: [Paragraph(style: .h2, text: "雾起"), Paragraph(style: .body, text: "第一段文字。")])
+        let doc2 = RichDoc(paragraphs: [Paragraph(style: .quote, text: "注意力是写作的货币")])
+        try project.saveDoc(doc1, sectionID: "s1")
+        try project.saveDoc(doc2, sectionID: "s2")
+
+        let settings = ProjectionSettings()
+        let inputs = [ProjectProjection(name: "书稿", outline: outline, docs: ["s1": doc1, "s2": doc2])]
+        let research = [ResearchProjection(project: "读书", folder: "子目录", title: "摘录", id: "n123456", doc: doc2)]
+
+        let first = try MarkdownProjection.sync(layout: layout, workName: work.name, settings: settings,
+                                                 projects: inputs, research: research)
+        #expect(first.written == 3)
+        #expect(first.total == 3)
+        let rootURL = MarkdownProjection.rootURL(for: layout, workName: work.name, settings: settings)
+        let sec1 = rootURL.appendingPathComponent("写作/书稿/第一卷/01-开场.md")
+        let quote = try String(contentsOf: sec1, encoding: .utf8)
+        #expect(quote.contains("# 开场"))
+        #expect(quote.contains("## 雾起"))
+        #expect(quote.contains("第一段文字。"))
+        #expect(FileManager.default.fileExists(atPath: rootURL.appendingPathComponent("资料/读书/子目录/摘录-123456.md").path))
+
+        // 内容未变时不重写，避免 Git 出现无意义提交。
+        let second = try MarkdownProjection.sync(layout: layout, workName: work.name, settings: settings,
+                                                  projects: inputs, research: research)
+        #expect(second.written == 0)
+        #expect(second.removed == 0)
+
+        // 只修改一小节，只重写该文件。
+        let edited = RichDoc(paragraphs: [Paragraph(style: .body, text: "改写后的段落。")])
+        let third = try MarkdownProjection.sync(layout: layout, workName: work.name, settings: settings,
+                                                 projects: [ProjectProjection(name: "书稿", outline: outline, docs: ["s1": edited, "s2": doc2])],
+                                                 research: research)
+        #expect(third.written == 1)
+        #expect(try String(contentsOf: sec1, encoding: .utf8).contains("改写后的段落。"))
+
+        // 删除小节后清理多余的 .md。
+        let fourth = try MarkdownProjection.sync(layout: layout, workName: work.name, settings: settings,
+                                                  projects: [ProjectProjection(name: "书稿", outline: [outline[0]], docs: ["s1": edited])],
+                                                  research: research)
+        #expect(fourth.removed == 1)
+        #expect(!FileManager.default.fileExists(atPath: rootURL.appendingPathComponent("写作/书稿/第一卷/02-引文.md").path))
+
+        // 正文首段已经是与小节同名的 H1 时，不再重复添加一级标题。
+        let leadingTitleDoc = RichDoc(paragraphs: [Paragraph(style: .h1, text: "开场"), Paragraph(style: .body, text: "正文")])
+        let sixth = try MarkdownProjection.sync(layout: layout, workName: work.name, settings: settings,
+                                                 projects: [ProjectProjection(name: "书稿", outline: [outline[0]], docs: ["s1": leadingTitleDoc])],
+                                                 research: research)
+        #expect(sixth.written == 1)
+        let headingCount = (try String(contentsOf: sec1, encoding: .utf8))
+            .components(separatedBy: "# 开场").count - 1
+        #expect(headingCount == 1)
+
+        // 外部目录：只使用独立的「Quill投影」子目录，不删除用户自己的文件。
+        let external = root.appendingPathComponent("my-git-repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+        let userFile = external.appendingPathComponent("README.md")
+        try AtomicFile.writeString("# 我自己的仓库说明\n", to: userFile)
+        let extSettings = ProjectionSettings(externalDirectory: external.path)
+        let extRoot = MarkdownProjection.rootURL(for: layout, workName: work.name, settings: extSettings)
+        #expect(extRoot.path.hasPrefix(external.path + "/Quill投影/"))
+        let fifth = try MarkdownProjection.sync(layout: layout, workName: work.name, settings: extSettings,
+                                                 projects: [ProjectProjection(name: "书稿", outline: [outline[0]], docs: ["s1": edited])],
+                                                 research: research)
+        #expect(fifth.total == 2)
+        #expect(try String(contentsOf: userFile, encoding: .utf8).contains("我自己的仓库说明"))
+    }
 }
 
 func mockBodyData(_ request: URLRequest) -> Data {

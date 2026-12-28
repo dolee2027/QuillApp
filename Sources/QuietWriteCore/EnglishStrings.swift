@@ -239,6 +239,28 @@ public enum EnglishStrings {
             "This %@ was created by a newer version of Quill (format version %d; this build supports up to %d). Upgrade Quill before opening it so your data is not damaged.",
         "这个%@的格式版本过旧（%d，本版最低支持 %d），请用最新版本打开并按提示升级。":
             "This %@ uses an outdated format version (%d; this build requires %d or newer). Open it with the latest version and follow the upgrade prompt.",
+
+        // Markdown 投影
+        "Markdown 投影": "Markdown Projection",
+        "把工程包内的小节与资料自动镜像为普通 .md 文件，便于 Git 版本控制、外部阅读与格式兜底。正文真源仍是 .qwdoc.json，投影单向输出、绝不反向覆盖。":
+            "Automatically mirror sections and research notes in the project package as plain .md files for Git history, external reading, and a format fallback. The .qwdoc.json files remain the source of truth; projection is one-way and never overwrites your writing.",
+        "自动维护 Markdown 投影": "Maintain Markdown projection automatically",
+        "保存正文、调整大纲或资料后自动增量更新；内容未变的文件不会重写。":
+            "Incrementally updates after saving text, outline changes, or research edits; unchanged files are never rewritten.",
+        "同时投影资料区": "Also project research notes",
+        "资料按资料项目与文件夹输出为 .md。": "Research notes are written as .md grouped by research project and folder.",
+        "每份文件开头加一级标题": "Add a level-1 heading at the top of each file",
+        "当前投影位置": "Current projection location",
+        "选择外部目录…": "Choose External Folder…",
+        "放回工程包内": "Store Inside Project Package",
+        "立即同步": "Sync Now",
+        "指向 Git 仓库或 iCloud Drive 目录，即可获得版本历史、多机同步与外部备份；Quill 只管理其中「Quill投影」子目录，不会动你自己的文件。":
+            "Point to a Git repository or iCloud Drive folder for version history, multi-device sync, and external backup. Quill only manages its own \"Quill投影\" subfolder and never touches your other files.",
+        "选择一个外部文件夹存放 Markdown 投影（例如 Git 仓库或 iCloud Drive 目录）":
+            "Choose a folder for Markdown projection (for example a Git repository or iCloud Drive folder)",
+        "Markdown 投影已关闭": "Markdown projection is off",
+        "投影完成：%d 份 Markdown（写入 %d，清理 %d）": "Projection complete: %d Markdown files (%d written, %d removed)",
+        "投影失败：%@": "Projection failed: %@",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

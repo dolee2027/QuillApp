@@ -278,6 +278,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var aiPanelWidth: Double = 356
     /// 上次导出目录，供 NSSavePanel 记忆位置。
     public var lastExportDirectory: String? = nil
+    /// Markdown 投影（单向只读镜像，供 Git / 外部阅读 / 格式兜底）。
+    public var projection: ProjectionSettings = ProjectionSettings()
 
     public init() {}
 
@@ -320,6 +322,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 248
         aiPanelWidth = try c.decodeIfPresent(Double.self, forKey: .aiPanelWidth) ?? 356
         lastExportDirectory = try c.decodeIfPresent(String.self, forKey: .lastExportDirectory)
+        projection = try c.decodeIfPresent(ProjectionSettings.self, forKey: .projection) ?? ProjectionSettings()
     }
 
     public var activeChatProfile: ChatProfile? {

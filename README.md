@@ -20,6 +20,10 @@ Quill（羽毛笔）是一款本地优先的 macOS 长篇写作软件：既有 S
   - 旧版文库（`Projects/`、`Research/`、`settings.json`、`index.sqlite`）首次启动自动迁移为默认工程「我的工程」：原写作项目与资料项目按可读名称放入工程包，所有内部 ID 与正文保持不变；迁移前先完整备份到 `文库根/.quietwrite/legacy-backup-<时间戳>/`，任一步失败自动回滚；重复启动不会再次迁移。
   - 双击 Finder 中的 `.qwproj` 工程包即可用 Quill 打开（已注册 `com.quillapp.work` 文档类型与 `qwproj` 扩展名）。
   - `帮助 → 打开帮助工程` 会按当前界面语言在文库中安装并打开内置示例工程「帮助」：内含「帮助文件」写作项目、若干简明帮助小节与「帮助资料」，既是入门指南，也是一个完整的 `.qwproj` 工程示例；已安装后不会覆盖你的编辑，删除后可从菜单重建。
+- **Markdown 投影与外部同步**
+  - 默认自动把工程包里每个写作小节与资料单向镜像为普通 `.md` 文件，按「写作 / 项目名 / 卷章路径 / 序号-小节名.md」与「资料 / 项目名 / 文件夹 / 标题-短ID.md」组织；与现有「导出纯净 Markdown」的区别是：投影是**常驻、增量、自动更新**的镜像，而非一次性手动导出。
+  - **真源始终是 `.qwdoc.json`**：投影只写不改，绝不反向读取覆盖正文；内容没有变化的 `.md` 不会重写，因此 Git 里不会出现无意义提交；删除或改名小节后自动清理投影目录里的旧文件。
+  - 默认投影到工程包隐藏目录 `.quietwrite/projection/`，随工程包一起移动备份；在 `设置 → Markdown 投影` 可关闭、开关资料投影、开关标题行，或把目录指向 **Git 仓库 / iCloud Drive**——Quill 只在其中使用独立的 `Quill投影/<工程名>-<短哈希>/` 子目录，不会碰你自己的文件，从而直接获得逐句 diff、版本历史、多机同步与外部备份。
 - **写作**
   - 居中纸页栏宽、宋体排版、首行缩进、行距可调、四套主题（素笺 / 雪白 / 夜墨 / 青瓷）。「青瓷」是浅青绿、纸感低饱和的第四套主题。
   - 富文本段落样式：标题 1–3、正文、引用块；**常用列表样式**（实心/空心/方块/短横项目符号、勾选、1. 2. 3. / 1) 2) 3) / A. B. C. / a. b. c. / I. II. III. / i. ii. iii.，正文中直接绘制列表符号与递增编号，悬挂缩进让符号后的首字与折行首字左对齐，空列表项回车退出列表）；粗体 / 斜体（中文字体自动合成倾斜，保证斜体可见）；文内引用锚点（如 `〔《深度工作》p.87〕`，点击跳回资料）。
@@ -75,7 +79,7 @@ open "build/Quill.app"
 
 脚本会执行 `swift build -c release --disable-sandbox`，生成应用图标（`scripts/make_icon.swift`，以 CoreGraphics 绘制深靛蓝底、象牙金羽毛笔的 Quill 图标）、组装 `build/Quill.app/Contents`，并做 ad-hoc 签名。版本号集中在仓库根目录的 `VERSION` 文件（第一行为版本号，第二行为构建号，写入 `Info.plist` 的 `CFBundleShortVersionString` / `CFBundleVersion`）。脚本默认产出 **Universal（arm64 + x86_64）** 二进制：装有完整 Xcode 时用单次多架构构建；只有 Command Line Tools 时自动改为分别构建 arm64 与 x86_64 再用 `lipo` 合成，因此 Apple Silicon 与 Intel Mac 都能直接运行，无需 Rosetta。
 
-只构建、跑测试（78 个：Core 50 + App 28，含 AI 副驾驶、编辑器/专注纸张、图片表格、窗口、本地化格式占位符回归；测试使用进程内内存 Keychain，不访问系统钥匙串）：
+只构建、跑测试（80 个：Core 52 + App 28，含 AI 副驾驶、编辑器/专注纸张、图片表格、窗口、本地化格式占位符、数据格式版本与 Markdown 投影回归；测试使用进程内内存 Keychain，不访问系统钥匙串）：
 
 ```bash
 swift build --disable-sandbox
@@ -94,7 +98,7 @@ swift test --disable-sandbox
 
 ## 配置 AI 与嵌入模型
 
-设置入口：顶部齿轮图标或 `⌘,`。设置窗口采用左侧分类列表（外观与排版 / 语言 / AI 写作模型 / Ollama 本地模型 / 嵌入与检索 / 资料索引 / 文库位置），「语言」可切换简体中文与 English，切换后界面、菜单、提示、AI 提示词与导出文案立即同步；首次启动无设置文件时跟随系统首选语言，已有用户保持简体中文；「AI 写作模型」可管理多套聊天模型配置（新增 / 复制 / 删除 / 设为当前 / 测试连接），嵌入模型改动请在「嵌入与检索」卡片右下角点 **保存嵌入设置**。
+设置入口：顶部齿轮图标或 `⌘,`。设置窗口采用左侧分类列表（外观与排版 / 语言 / AI 写作模型 / Ollama 本地模型 / 嵌入与检索 / 资料索引 / Markdown 投影 / 文库位置），「语言」可切换简体中文与 English，切换后界面、菜单、提示、AI 提示词与导出文案立即同步；首次启动无设置文件时跟随系统首选语言，已有用户保持简体中文；「AI 写作模型」可管理多套聊天模型配置（新增 / 复制 / 删除 / 设为当前 / 测试连接），嵌入模型改动请在「嵌入与检索」卡片右下角点 **保存嵌入设置**。
 
 ### 方案 A：本机 Ollama（推荐，无需 API Key）
 
@@ -214,15 +218,15 @@ Package.swift
 Sources/
   QuietWriteCore/        # 纯 Swift，无 AppKit/SwiftUI 依赖，可跨平台复用
     Models/              # RichDoc（含图片/表格/对齐）、Note（三类资料）、ResearchProject、Project、AppSettings、Markdown 渲染
-    Storage/             # 原子写文件、文库布局、工程包（WorkStore）、旧文库迁移（LibraryMigrator）、创作项目存取、资料区存取、快照
+    Storage/             # 原子写文件、文库布局、工程包（WorkStore）、格式版本（FormatVersion）、旧文库迁移（LibraryMigrator）、创作项目存取、资料区存取、快照
     Search/              # 中文分词、SQLite FTS5 + 向量索引、混合检索
     Embedding/           # Ollama / OpenAI 兼容嵌入、Ollama 模型列表与下载
     AI/                  # 聊天流式提供方、上下文构建、建议解析与 diff
-    Export/              # 纯净 Markdown / 纯文本 / Word .docx（Quill 默认出版样式：纯 Swift OOXML + ZIP + numbering + 页眉页脚）导出
+    Export/              # 纯净 Markdown / 纯文本 / Word .docx（Quill 默认出版样式：纯 Swift OOXML + ZIP + numbering + 页眉页脚）导出；MarkdownProjection 单向增量投影
     Import/              # Markdown / TXT 导入为 RichDoc
     Utilities/           # ID 生成、钥匙串
   QuietWrite/            # macOS App（SwiftUI + AppKit NSTextView）
-    App/                 # AppModel 状态机、主题设计系统、专注窗口、入口与菜单
+    App/                 # AppModel 状态机（含 Markdown 投影调度）、主题设计系统、专注窗口、入口与菜单
     Editor/              # TextKit 1 编辑器、AttributedString 编解码、编辑器控制器
     Export/              # PDF 导出与系统打印分页视图
     Views/               # 工作区、侧栏（Binder/文档大纲/资料区）、结构表、AI 栏、设置
