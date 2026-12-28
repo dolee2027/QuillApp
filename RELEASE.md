@@ -1,0 +1,59 @@
+# 发布流程（Release Checklist）
+
+记录 Quill 的版本与发布约定，避免下次发版时版本、标签或安装包不一致。
+
+## 仓库与身份
+
+- 仓库：`https://github.com/dolee2027/QuillApp`（**Owner 是 `dolee2027`，两个 e**）
+- 默认分支：`main`；许可证：Apache-2.0
+- 提交身份：仓库级 `Quill contributors <QuillApp@users.noreply.github.com>`，**不要用个人邮箱**
+- HTTPS 推送凭据：GitHub classic PAT（需 `repo` + `workflow` 两个 scope）已存 macOS 钥匙串（osxkeychain），后续 push 不再提示输入；若过期，重新生成时务必勾 `workflow`，否则无法推送 `.github/workflows/ci.yml`
+
+## 版本号约定
+
+- 版本号集中在根目录 `VERSION`：第一行版本号，第二行构建号，例如 `0.1.2` / `3`。
+- `scripts/build_app.sh` 读取 `VERSION` 写入 `Info.plist` 的 `CFBundleShortVersionString` 与 `CFBundleVersion`。
+- Git 标签格式：`v<版本号>`，例如 `v0.1.2`；每次发布在 GitHub Releases 建对应 tag。
+- 同步更新 `CHANGELOG.md`（新增版本条目）、`README.md`（测试数量、下载安装说明）与 `NOTICE` / `TRADEMARK.md`（若仓库地址变化）。
+
+## 发版步骤
+
+```bash
+cd "/Users/ddd/Documents/软件开发/自创写作软件"
+
+# 1. 改 VERSION（版本 + 构建号）、CHANGELOG.md、README.md 后检查工作区
+git status --short
+
+# 2. 全量测试
+swift test --disable-sandbox
+
+# 3. Universal 构建打包（自动校验 Info.plist、发布卫生、arm64 + x86_64 架构）
+./scripts/build_app.sh
+
+# 4. 制作 Release 安装包并计算 SHA-256（V 换成新版本号）
+ditto -c -k --keepParent build/Quill.app build/Quill-V-macOS-universal.zip
+shasum -a 256 build/Quill-V-macOS-universal.zip
+
+# 5. 提交并推送源码（安装包不进 git）
+git add -A
+git commit -m "发布 vV"
+git push
+
+# 6. 同步远程标签
+git fetch --tags
+```
+
+第 7 步在网页完成：打开 `https://github.com/dolee2027/QuillApp/releases` → **Create a new release** → 填 `v<版本号>` 并创建 tag → Target 选 `main` → 填标题与说明（含 Universal 架构、首次打开右键「打开」提示、SHA-256 校验值）→ 把 zip 拖进 **Attach binaries** → **Release label** 选 `None`（新版 GitHub 没有「Set as the latest release」复选框，选 None 发布即自动是最新版）→ **Publish release**。
+
+## 发布记录
+
+| 版本 | 构建号 | Tag | 日期 | 安装包 | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| 0.1.2 | 3 | `v0.1.2` | 2026-12-28 | `Quill-0.1.2-macOS-universal.zip` | 首个公开版本；Universal（x86_64 + arm64）；SHA-256 `fe9973754d9a0c44ed56046368a9b17a030afa07df153c4de4ade166e13131fd`；ad-hoc 签名、未公证 |
+
+## 注意事项
+
+- 仓库只提交源码，**不提交** `.app`、zip、`.build/`、`build/`、`settings.json`、`.env`、`*.key`、用户文库；`scripts/build_app.sh` 会自动做发布卫生检查。
+- 当前二进制为 ad-hoc 签名、未经 Apple 公证，用户首次打开需右键「打开」或执行 `xattr -dr com.apple.quarantine /Applications/Quill.app`；将来若有 Apple Developer ID，可补 `codesign` + `notarytool` 公证。
+- 不要把整条命令粘贴到 git 的用户名/密码提示框，否则 macOS 钥匙串会存入一条错误账号的凭据，导致后续推送一直读到旧 token；如发生，用 `security delete-internet-password -s github.com -a "<错误账号>"` 清理。
+- 本机工具：Apple Git 2.39.5 + Homebrew 已安装；`gh` CLI 未安装（如需命令行创建 Release，可 `brew install gh` 并 `gh auth login`）。

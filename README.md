@@ -250,6 +250,7 @@ scripts/
   make_icon.swift        # 用 CoreGraphics/AppKit 生成图标
 VERSION                  # 版本号（第一行版本，第二行构建号）
 CHANGELOG.md             # 更新日志
+RELEASE.md               # 发布流程与版本约定（下次发版照此执行）
 LICENSE / NOTICE         # Apache License 2.0 与版权 / 商标声明
 TRADEMARK.md             # Quill 名称、图标与标识的商标使用说明
 .github/workflows/ci.yml # CI：swift build + swift test
