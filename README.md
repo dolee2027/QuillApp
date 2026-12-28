@@ -202,7 +202,7 @@ swift test --disable-sandbox
 
 ## 开源与隐私
 
-- **许可证**：本项目以 [Apache License 2.0](LICENSE) 开源，版权归 Quill contributors 所有（见 [NOTICE](NOTICE)），每个 Swift 源文件头均附标准 Apache 2.0 声明。GitHub 仓库规划名为 `QuillApp`（`https://github.com/QuillApp`）。已发布版本按 Apache 2.0 授权、不可撤销；未来版本作为著作权人仍可在新版本中另选兼容的开源许可证；若接受第三方贡献，需注意保留其版权或采用 CLA / DCO。
+- **许可证**：本项目以 [Apache License 2.0](LICENSE) 开源，版权归 Quill contributors 所有（见 [NOTICE](NOTICE)），每个 Swift 源文件头均附标准 Apache 2.0 声明。GitHub 仓库为 `QuillApp`（`https://github.com/dole2027/QuillApp`）。已发布版本按 Apache 2.0 授权、不可撤销；未来版本作为著作权人仍可在新版本中另选兼容的开源许可证；若接受第三方贡献，需注意保留其版权或采用 CLA / DCO。
 - **系统框架与字体**：仅依赖 macOS 系统框架（SwiftUI、AppKit、SQLite/FTS5、Accelerate、PDFKit 等）与系统字体（宋体、苹方等），不随仓库分发任何第三方代码或字体文件；字体授权归 Apple Inc. 及原权利人所有。若日后选择内嵌开源字体，须随分发保留对应 OFL 许可文本（见「开源字体」一节）。
 - **商标**：Apache License 2.0 第 6 条不授予商标使用权；[TRADEMARK.md](TRADEMARK.md) 仅管理品牌标识、不限制 Apache 2.0 代码权利。[TRADEMARK.md](TRADEMARK.md) 主张的范围收敛为 **Quill（QuillApp 写作软件）** 名称、其专用羽毛笔应用图标与项目标识，不主张通用词 “quill” 的独占，也不影响第三方在先权利（如 Quill 富文本编辑器 / quilljs）。分发未修改的官方版本、准确引用项目名与链接不受限制；**分叉版与衍生作品必须改名并更换图标，不得使用 Quill / QuillApp 作为产品名**，也不得暗示官方认可。
 - **API Key 只存在本机钥匙串**：聊天与嵌入模型的 Key 通过 macOS Keychain（service `com.quietwrite.app`，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`）保存，仅此设备可用、不随备份同步；`settings.json` 只记录服务类型、Base URL 与模型名，绝不包含 Key。

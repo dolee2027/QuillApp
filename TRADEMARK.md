@@ -6,7 +6,7 @@ Copyright 2026 Quill contributors
 
 ## 受保护的标识
 
-本声明仅针对本写作软件及其官方发行渠道所使用的品牌标识（规划 GitHub 仓库：`https://github.com/QuillApp`）：
+本声明仅针对本写作软件及其官方发行渠道所使用的品牌标识（官方 GitHub 仓库：`https://github.com/dole2027/QuillApp`）：
 
 - 软件名称 **Quill（QuillApp 写作软件）**，即本仓库发布的 macOS 长篇写作软件这一特定产品与其名称的组合；
 - 该软件的应用图标 **AppIcon**（深靛蓝底、象牙金羽毛笔，由仓库内 `scripts/make_icon.swift` 生成）及其显著近似的图形；
@@ -41,4 +41,4 @@ Copyright 2026 Quill contributors
 
 # Quill (QuillApp writing software) — Trademark Policy (English summary)
 
-This file governs **branding only**; it does not limit the copyright or patent rights granted under [LICENSE](LICENSE) (Apache License 2.0), nor does it affect prior rights of third parties. The claim is limited to the name **Quill (QuillApp writing software)**, its feather-quill AppIcon, and related project identifiers of this specific writing app (planned repository: `https://github.com/QuillApp`). It does not claim exclusivity over the generic word "quill" or over third-party marks such as the Quill rich-text editor / quilljs. Apache License 2.0 Section 6 grants no trademark rights. Nominative references and unmodified redistribution of the official software are permitted. **Forks and derivative products must rename the product and replace the icon; they must not use "Quill" or "QuillApp" as a product name** and must not imply endorsement by or affiliation with the Quill project. For questions, please open an issue in the `QuillApp` repository.
+This file governs **branding only**; it does not limit the copyright or patent rights granted under [LICENSE](LICENSE) (Apache License 2.0), nor does it affect prior rights of third parties. The claim is limited to the name **Quill (QuillApp writing software)**, its feather-quill AppIcon, and related project identifiers of this specific writing app (official repository: `https://github.com/dole2027/QuillApp`). It does not claim exclusivity over the generic word "quill" or over third-party marks such as the Quill rich-text editor / quilljs. Apache License 2.0 Section 6 grants no trademark rights. Nominative references and unmodified redistribution of the official software are permitted. **Forks and derivative products must rename the product and replace the icon; they must not use "Quill" or "QuillApp" as a product name** and must not imply endorsement by or affiliation with the Quill project. For questions, please open an issue in the `QuillApp` repository.
