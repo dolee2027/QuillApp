@@ -232,6 +232,13 @@ public enum EnglishStrings {
         "第一卷 入门": "Volume 1: Getting Started",
         "第二卷 写作与资料": "Volume 2: Writing & Research",
         "第三卷 进阶": "Volume 3: Going Further",
+
+        // 数据格式版本
+        "工程包": "project package",
+        "这个%@由更新版本的 Quill 创建（格式版本 %d，本版支持到 %d），请升级 Quill 后再打开，以免破坏数据。":
+            "This %@ was created by a newer version of Quill (format version %d; this build supports up to %d). Upgrade Quill before opening it so your data is not damaged.",
+        "这个%@的格式版本过旧（%d，本版最低支持 %d），请用最新版本打开并按提示升级。":
+            "This %@ uses an outdated format version (%d; this build requires %d or newer). Open it with the latest version and follow the upgrade prompt.",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

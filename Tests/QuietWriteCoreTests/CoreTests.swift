@@ -1273,6 +1273,51 @@ struct SettingsTests {
                     "占位符不一致：\(key) -> \(value)")
         }
     }
+
+    @Test func formatVersionRejectsNewerAndOlderPackages() throws {
+        #expect(FormatVersion.current >= 1)
+        #expect(FormatVersion.minimumSupported <= FormatVersion.current)
+
+        #expect(throws: FormatVersionError.self) {
+            try FormatVersion.validate(FormatVersion.current + 1, kind: L("工程包"))
+        }
+        #expect(throws: FormatVersionError.self) {
+            try FormatVersion.validate(FormatVersion.minimumSupported - 1, kind: L("工程包"))
+        }
+        #expect(throws: Never.self) {
+            try FormatVersion.validate(FormatVersion.current, kind: L("工程包"))
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qw-format-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let created = try WorkStore.create(in: root, name: "格式测试")
+        #expect(created.schemaVersion == FormatVersion.current)
+        let package = try #require(created.packageURL)
+        let store = WorkStore(packageURL: package)
+        #expect(try store.readInfo().schemaVersion == FormatVersion.current)
+
+        // 模拟「由更新版本 Quill 写出的工程包」：必须拒绝打开，避免旧版写坏新格式。
+        var future = try store.readInfo()
+        future.schemaVersion = FormatVersion.current + 5
+        try store.saveInfo(future)
+        #expect(throws: FormatVersionError.self) { try store.readInfo() }
+
+        // 正文文件同理：版本过新时不加载，并记录问题（不生成 .corrupt 备份）。
+        let layout = LibraryLayout(workPackage: package)
+        let project = try ProjectStore.create(in: layout, name: "版本项目")
+        let sectionID = try #require(project.readInfo().id)
+        var doc = RichDoc(paragraphs: [Paragraph(style: .body, text: "正文")])
+        doc.schemaVersion = FormatVersion.current + 3
+        try project.saveDoc(doc, sectionID: sectionID)
+        project.resetLoadIssues()
+        let loaded = project.loadDoc(sectionID: sectionID)
+        #expect(loaded.plainText.isEmpty)
+        #expect(project.loadIssues.count == 1)
+        #expect(project.loadIssues.first?.backup == nil)
+        #expect(project.loadIssues.first?.reason.contains("格式版本") == true)
+    }
 }
 
 func mockBodyData(_ request: URLRequest) -> Data {

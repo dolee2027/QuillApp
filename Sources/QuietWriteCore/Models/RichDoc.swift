@@ -316,7 +316,7 @@ public struct RichDoc: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var paragraphs: [Paragraph]
 
-    public init(schemaVersion: Int = 1, paragraphs: [Paragraph] = []) {
+    public init(schemaVersion: Int = FormatVersion.current, paragraphs: [Paragraph] = []) {
         self.schemaVersion = schemaVersion
         self.paragraphs = paragraphs.isEmpty ? [Paragraph(style: .body, runs: [TextRun(text: "")])] : paragraphs
     }

@@ -20,7 +20,7 @@ public struct ProjectInfo: Codable, Identifiable, Equatable, Sendable {
     public var schemaVersion: Int
     public var createdAt: Date
 
-    public init(id: String = IDGen.new("proj"), name: String, schemaVersion: Int = 1, createdAt: Date = Date()) {
+    public init(id: String = IDGen.new("proj"), name: String, schemaVersion: Int = FormatVersion.current, createdAt: Date = Date()) {
         self.id = id
         self.name = name
         self.schemaVersion = schemaVersion

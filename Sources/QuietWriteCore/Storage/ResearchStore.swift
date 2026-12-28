@@ -472,27 +472,36 @@ public final class ResearchStore {
         if !project.isEmpty {
             let url = folderURL(projectID: project, folder: folder).appendingPathComponent("\(id).qwdoc.json")
             if fm.fileExists(atPath: url.path) {
-                do {
-                    let data = try Data(contentsOf: url)
-                    return try JSONCoding.decode(RichDoc.self, from: data)
-                } catch {
-                    loadIssues.append(CorruptFileGuard.makeIssue(for: url, error: error))
-                    return nil
-                }
+                return loadRichDocFile(at: url)
             }
         }
         for projectDir in layout.researchProjectDirs() {
             if let found = findNoteFile(id: id, suffix: ".qwdoc.json", in: projectDir) {
-                do {
-                    let data = try Data(contentsOf: found.url)
-                    return try JSONCoding.decode(RichDoc.self, from: data)
-                } catch {
-                    loadIssues.append(CorruptFileGuard.makeIssue(for: found.url, error: error))
-                    return nil
-                }
+                return loadRichDocFile(at: found.url)
             }
         }
         return nil
+    }
+
+    /// 读取资料正文；格式版本不兼容时只提示，不另存 .corrupt 备份。
+    private func loadRichDocFile(at url: URL) -> RichDoc? {
+        let doc: RichDoc
+        do {
+            let data = try Data(contentsOf: url)
+            doc = try JSONCoding.decode(RichDoc.self, from: data)
+        } catch {
+            loadIssues.append(CorruptFileGuard.makeIssue(for: url, error: error))
+            return nil
+        }
+        do {
+            try FormatVersion.validate(doc.schemaVersion, kind: L("资料"))
+        } catch {
+            loadIssues.append(StorageIssue(file: url.lastPathComponent,
+                                           backup: nil,
+                                           reason: error.localizedDescription))
+            return nil
+        }
+        return doc
     }
 
     @discardableResult

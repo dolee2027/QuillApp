@@ -26,7 +26,7 @@ public struct WorkInfo: Codable, Identifiable, Equatable, Sendable {
 
     public init(id: String = IDGen.new("work"),
                 name: String,
-                schemaVersion: Int = 1,
+                schemaVersion: Int = FormatVersion.current,
                 createdAt: Date = Date(),
                 packageURL: URL? = nil) {
         self.id = id
@@ -86,15 +86,18 @@ public final class WorkStore {
         guard fm.fileExists(atPath: infoURL.path) else {
             throw WorkFileError.missingPackage(packageURL.path)
         }
+        var info: WorkInfo
         do {
-            var info = try JSONCoding.read(WorkInfo.self, from: infoURL)
-            if info.id.isEmpty { info.id = IDGen.new("work") }
-            if info.name.isEmpty { info.name = packageURL.deletingPathExtension().lastPathComponent }
-            info.packageURL = packageURL
-            return info
+            info = try JSONCoding.read(WorkInfo.self, from: infoURL)
         } catch {
             throw WorkFileError.workJSONUnreadable(error.localizedDescription)
         }
+        // 格式版本来自更新版本的 Quill 时直接拒绝打开，避免旧版写坏新格式。
+        try FormatVersion.validate(info.schemaVersion, kind: L("工程包"))
+        if info.id.isEmpty { info.id = IDGen.new("work") }
+        if info.name.isEmpty { info.name = packageURL.deletingPathExtension().lastPathComponent }
+        info.packageURL = packageURL
+        return info
     }
 
     public func saveInfo(_ info: WorkInfo) throws {

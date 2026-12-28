@@ -63,14 +63,17 @@ public final class ProjectStore {
     }
 
     public func readInfo() throws -> ProjectInfo {
+        let info: ProjectInfo
         do {
-            return try JSONCoding.read(ProjectInfo.self, from: infoURL)
+            info = try JSONCoding.read(ProjectInfo.self, from: infoURL)
         } catch {
             if FileManager.default.fileExists(atPath: infoURL.path) {
                 loadIssues.append(CorruptFileGuard.makeIssue(for: infoURL, error: error))
             }
             throw error
         }
+        try FormatVersion.validate(info.schemaVersion, kind: L("写作项目"))
+        return info
     }
 
     public func saveInfo(_ info: ProjectInfo) throws {
@@ -107,17 +110,28 @@ public final class ProjectStore {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return Self.emptyDoc()
         }
+        let doc: RichDoc
         do {
             let data = try Data(contentsOf: url)
-            var doc = try JSONCoding.decode(RichDoc.self, from: data)
-            if doc.paragraphs.isEmpty {
-                doc.paragraphs = [Paragraph(style: .body, runs: [TextRun(text: "")])]
-            }
-            return doc
+            doc = try JSONCoding.decode(RichDoc.self, from: data)
         } catch {
             loadIssues.append(CorruptFileGuard.makeIssue(for: url, error: error))
             return Self.emptyDoc()
         }
+        do {
+            try FormatVersion.validate(doc.schemaVersion, kind: L("正文"))
+        } catch {
+            // 格式版本不兼容不是文件损坏：只提示，不另存 .corrupt 备份，避免制造多余副本。
+            loadIssues.append(StorageIssue(file: url.lastPathComponent,
+                                           backup: nil,
+                                           reason: error.localizedDescription))
+            return Self.emptyDoc()
+        }
+        var loaded = doc
+        if loaded.paragraphs.isEmpty {
+            loaded.paragraphs = [Paragraph(style: .body, runs: [TextRun(text: "")])]
+        }
+        return loaded
     }
 
     private static func emptyDoc() -> RichDoc {

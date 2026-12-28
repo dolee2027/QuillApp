@@ -14,6 +14,7 @@
 
 ### 变更
 
+- **数据格式版本化**：新增 `FormatVersion`（`work.json` / `project.json` / `*.qwdoc.json` 记录 `schemaVersion`）。旧版 Quill 遇到**比自身更新**的工程包、写作项目或正文会直接拒绝打开并提示升级，避免把新格式写坏；版本过旧则提示先迁移。格式版本不兼容只提示、不会生成多余的 `.corrupt` 备份；后续格式变更将在同一版本内提供自动迁移。
 - **Universal 二进制（Apple silicon + Intel）**：`scripts/build_app.sh` 默认产出 `arm64 + x86_64` 通用二进制——装有完整 Xcode 时单次多架构构建，只有 Command Line Tools 时自动分别构建两种架构再用 `lipo` 合成；Intel Mac 无需 Rosetta 即可运行，打包后自动校验架构。
 - **开源发布范围收口**：`.gitignore` 排除宣介与制作素材（`宣介视频/`、`Untitled.md`），仓库只保留源码、测试、脚本、CI 与文档；首次提交前配置仓库级匿名提交身份，避免个人邮箱进入公开提交历史。
 - **发布卫生检查补强**：打包时除检查 `.app` 包与已跟踪文件外，还会扫描「未跟踪但未被忽略」的敏感文件名（`settings.json`、`.env`、`*.key`、`*.pem`、`*.p12`、`*.qwproj`、`*.qwdoc.json` 等）与已跟踪 / 待提交文件中的密钥样式字符串（`sk-`、`ghp_`、`AKIA`、`AIza`、私钥头等），命中即中止打包。
