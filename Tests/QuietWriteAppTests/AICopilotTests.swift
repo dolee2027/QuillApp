@@ -636,4 +636,29 @@ struct AICopilotTests {
         model.addSelectionToAIComposer()
         #expect(model.composerContext.count == 1)
     }
+
+    @Test func focusModeWorksInResearchWorkspace() throws {
+        let host = makeTempHost()
+        defer { host.cleanup() }
+        let model = host.model
+
+        _ = model.createWork(name: "资料专注测试")
+        let project = try model.researchStore.createProject(name: "资料项目")
+        let saved = try model.researchStore.save(Note(kind: .daily, project: project.id, title: "专注资料"))
+        model.refreshNotesFromDisk()
+        model.openNote(id: saved.id)
+
+        #expect(model.isNoteWorkspace)
+        #expect(model.canEnterFocus)
+        model.enterFocus()
+        #expect(model.isFocusMode)
+        #expect(model.isNoteWorkspace)
+        #expect(model.activeEditor === model.noteEditor)
+        // 资料区专注态不显示写作项目的大纲浮层。
+        model.toggleFocusOutline()
+        #expect(!model.isFocusOutlineVisible)
+        #expect(model.handleEscape())
+        #expect(!model.isFocusMode)
+        #expect(model.isNoteWorkspace)
+    }
 }

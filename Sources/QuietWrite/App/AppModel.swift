@@ -1215,6 +1215,11 @@ final class AppModel: ObservableObject {
         (workspace == .writing && hasActiveSession) || isNoteWorkspace
     }
 
+    /// 是否允许进入专注模式：写作区需已打开项目，资料区需已打开工程。
+    var canEnterFocus: Bool {
+        !settingsVisible && (isNoteWorkspace ? currentWork != nil : currentProject != nil)
+    }
+
     var citationLabelMap: [String: String] {
         var map: [String: String] = [:]
         for note in notes {
@@ -3068,11 +3073,9 @@ final class AppModel: ObservableObject {
     }
 
     func enterFocus() {
-        guard !isFocusMode, currentProject != nil, !settingsVisible, !isNoteWorkspace else { return }
+        guard !isFocusMode, canEnterFocus else { return }
         flushNoteDraftIfNeeded()
-        if isNoteWorkspace {
-            returnToWriting()
-        } else if workspace == .outline {
+        if !isNoteWorkspace, workspace == .outline {
             switchMainMode(.writing)
         }
         focusBarTask?.cancel()
@@ -3086,7 +3089,7 @@ final class AppModel: ObservableObject {
             focusBarVisible = false
         }
         focus.enter()
-        DispatchQueue.main.async { [weak self] in self?.editor.makeFirstResponder() }
+        DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
     }
 
     func exitFocus() {
@@ -3099,11 +3102,12 @@ final class AppModel: ObservableObject {
             focusBarVisible = false
         }
         focus.exit()
-        DispatchQueue.main.async { [weak self] in self?.editor.makeFirstResponder() }
+        DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
     }
 
     func toggleFocusOutline() {
-        guard isFocusMode else { return }
+        // 专注态大纲来自写作项目的章节树，资料区不显示。
+        guard isFocusMode, !isNoteWorkspace else { return }
         withAnimation(.easeOut(duration: 0.18)) { isFocusOutlineVisible.toggle() }
     }
 

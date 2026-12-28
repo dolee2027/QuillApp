@@ -51,6 +51,8 @@ git fetch --tags
 | --- | --- | --- | --- | --- | --- |
 | 0.1.2 | 3 | `v0.1.2` | 2026-12-28 | `Quill-0.1.2-macOS-universal.zip` | 首个公开版本；Universal（x86_64 + arm64）；SHA-256 `fe9973754d9a0c44ed56046368a9b17a030afa07df153c4de4ade166e13131fd`；ad-hoc 签名、未公证 |
 
+> 当前 `main` 的 `VERSION` 已升至 `0.1.3`（build 4），对应 `CHANGELOG.md` 的 `[Unreleased]`；下一次发布请建 tag `v0.1.3`、上传 `Quill-0.1.3-macOS-universal.zip`，不要复用 `v0.1.2`。
+
 ## 注意事项
 
 - 仓库只提交源码，**不提交** `.app`、zip、`.build/`、`build/`、`settings.json`、`.env`、`*.key`、用户文库；`scripts/build_app.sh` 会自动做发布卫生检查。

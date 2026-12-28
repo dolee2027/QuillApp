@@ -226,12 +226,11 @@ struct TopBar: View {
                         model.clearHoverTip()
                         model.cycleTheme()
                     }
-                    if !model.isNoteWorkspace {
-                        IconButton(systemName: "arrow.up.left.and.arrow.down.right", help: L("专注模式（⌥⌘F）")) {
-                            model.clearHoverTip()
-                            model.toggleFocus()
-                        }
+                    IconButton(systemName: "arrow.up.left.and.arrow.down.right", help: L("专注模式（⌥⌘F）")) {
+                        model.clearHoverTip()
+                        model.toggleFocus()
                     }
+                    .disabled(!model.canEnterFocus)
                     IconButton(systemName: "text.bubble", help: L("AI 协作"), active: model.aiPanelVisible) {
                         model.clearHoverTip()
                         model.toggleAIPanel()
@@ -870,8 +869,9 @@ struct StatusBarView: View {
             Text(LF("%d 字", model.activeEditor.wordCount))
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundColor(model.theme.secondaryText)
-                .qwTooltip(L("当前正文总字数"))
-            if let target = model.selectedNodeID.flatMap({ model.node(id: $0)?.wordTarget }), target > 0 {
+                .qwTooltip(model.isNoteWorkspace ? L("当前资料总字数") : L("当前正文总字数"))
+            if !model.isNoteWorkspace,
+               let target = model.selectedNodeID.flatMap({ model.node(id: $0)?.wordTarget }), target > 0 {
                 Text(LF("· 目标 %d", target))
                     .font(.system(size: 12))
                     .foregroundColor(model.theme.secondaryText)
@@ -1092,7 +1092,7 @@ struct CenterPane: View {
 
     var body: some View {
         ZStack {
-            (model.workspace == .writing && model.isFocusMode) ? model.theme.deskBackground : model.theme.editorBackground
+            model.isFocusMode ? model.theme.deskBackground : model.theme.editorBackground
             switch model.workspace {
             case .outline:
                 OutlineTableView()
@@ -1161,7 +1161,7 @@ struct WritingPane: View {
             }
 
             if model.isFocusMode {
-                if model.isFocusOutlineVisible {
+                if model.isFocusOutlineVisible, !model.isNoteWorkspace {
                     ZStack(alignment: .leading) {
                         Color.black.opacity(0.001)
                             .contentShape(Rectangle())
@@ -1345,8 +1345,9 @@ struct FocusFloatingBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(LF("字数 %d", model.editor.wordCount))
-            if let target = model.selectedNodeID.flatMap({ model.node(id: $0)?.wordTarget }), target > 0 {
+            Text(LF("字数 %d", model.activeEditor.wordCount))
+            if !model.isNoteWorkspace,
+               let target = model.selectedNodeID.flatMap({ model.node(id: $0)?.wordTarget }), target > 0 {
                 Text("·")
                 Text(LF("目标 %d", target))
             }

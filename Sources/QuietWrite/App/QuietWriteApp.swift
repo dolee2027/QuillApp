@@ -137,11 +137,12 @@ struct QuietWriteCommands: Commands {
                 model.toggleFocus()
             }
             .keyboardShortcut("f", modifiers: [.command, .option])
+            .disabled(!model.isFocusMode && !model.canEnterFocus)
             Button(L("专注态文档大纲")) {
                 model.toggleFocusOutline()
             }
             .keyboardShortcut("o", modifiers: [.command, .option])
-            .disabled(!model.isFocusMode)
+            .disabled(!model.isFocusMode || model.isNoteWorkspace)
 
             Divider()
 

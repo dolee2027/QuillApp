@@ -261,6 +261,9 @@ public enum EnglishStrings {
         "Markdown 投影已关闭": "Markdown projection is off",
         "投影完成：%d 份 Markdown（写入 %d，清理 %d）": "Projection complete: %d Markdown files (%d written, %d removed)",
         "投影失败：%@": "Projection failed: %@",
+
+        // 资料区专注模式
+        "当前资料总字数": "Current Note Word Count",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }
