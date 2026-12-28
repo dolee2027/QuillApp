@@ -1,0 +1,926 @@
+// Copyright 2026 Quill contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import AppKit
+import QuietWriteCore
+
+enum TableEditCommand: Equatable {
+    case insertRowAbove
+    case insertRowBelow
+    case deleteRow
+    case insertColumnLeft
+    case insertColumnRight
+    case deleteColumn
+}
+
+final class CompositionTextView: NSTextView {
+    var qwSettings = AppSettings()
+    var qwTheme: AppTheme = .paper
+    var assetsDir: URL?
+    var columnWidth: CGFloat = 680
+    var isTypewriterEnabled = false
+    var isCurrentLineHighlightEnabled = true
+    /// 当前段之外的淡化强度（0...1）。
+    var focusDimLevel: Double = 0
+    /// 多卷会话中，每个卷首小节 → 卷标题；用于在卷之间绘制分隔标示。
+    var volumeLabels: [String: String] = [:]
+    var onEscape: (() -> Bool)?
+    var onPasteImage: ((NSImage) -> Bool)?
+    var onEditImage: (() -> Void)?
+    var onFocusChange: (() -> Void)?
+    var onContextMenuAIAction: ((AIAction) -> Void)?
+    var onContextMenuAddSelectionToAI: (() -> Void)?
+
+    var isEditorActive: Bool { window?.firstResponder === self }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?() }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?() }
+        return ok
+    }
+
+    /// 光标所在段落的样式，供工具栏显示当前状态。
+    var currentParagraphStyle: ParagraphStyle {
+        guard let storage = textStorage, storage.length > 0 else { return .body }
+        let loc = min(selectedRange().location, storage.length - 1)
+        return AttributedCodec.style(from: storage.attributes(at: loc, effectiveRange: nil))
+    }
+
+    /// 光标处是否加粗 / 斜体，供工具栏显示当前状态。
+    var isBoldActive: Bool {
+        guard let storage = textStorage, storage.length > 0 else {
+            return AttributedCodec.bool(typingAttributes[.qwBold])
+        }
+        let loc = min(selectedRange().location, storage.length - 1)
+        return AttributedCodec.bool(storage.attributes(at: loc, effectiveRange: nil)[.qwBold])
+    }
+
+    var isItalicActive: Bool {
+        guard let storage = textStorage, storage.length > 0 else {
+            return AttributedCodec.bool(typingAttributes[.qwItalic])
+        }
+        let loc = min(selectedRange().location, storage.length - 1)
+        return AttributedCodec.bool(storage.attributes(at: loc, effectiveRange: nil)[.qwItalic])
+    }
+
+    /// 光标所在段落是否有图片，供工具栏启用图片命令。
+    var currentImageRef: ImageRef? {
+        guard let storage = textStorage else { return nil }
+        let ranges = AttributedCodec.paragraphRanges(in: string as NSString, range: selectedRange())
+        guard let para = ranges.first(where: { AttributedCodec.paragraphContainsImage(storage, range: $0) }) else { return nil }
+        return imageRef(inParagraph: para)
+    }
+
+    func configure(settings: AppSettings, theme: AppTheme) {
+        qwSettings = settings
+        qwTheme = theme
+        columnWidth = CGFloat(settings.columnWidth)
+        if let container = textContainer, abs(container.size.width - columnWidth) > 0.5 {
+            container.size.width = columnWidth
+        }
+        isTypewriterEnabled = settings.typewriterScrolling
+        isCurrentLineHighlightEnabled = settings.currentLineHighlight
+        focusDimLevel = settings.focusDimLevel
+        insertionPointColor = theme.nsAccent
+        selectedTextAttributes = [.backgroundColor: theme.nsSelection]
+        linkTextAttributes = [.foregroundColor: theme.nsAccent, .underlineStyle: 0]
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        isGrammarCheckingEnabled = false
+        isAutomaticLinkDetectionEnabled = false
+        allowsUndo = true
+        isRichText = true
+        importsGraphics = false
+        updateColumnInsets()
+        needsDisplay = true
+    }
+
+    func updateColumnInsets() {
+        let available = enclosingScrollView?.contentSize.width ?? superview?.bounds.width ?? columnWidth
+        let side = max(28, (available - columnWidth) / 2)
+        if abs(textContainerInset.width - side) > 0.5 {
+            textContainerInset = NSSize(width: side, height: 56)
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateColumnInsets()
+    }
+
+    // MARK: - Formatting
+
+    func applyParagraphStyle(_ style: ParagraphStyle) {
+        guard let storage = textStorage else { return }
+        let range = selectedRange()
+        AttributedCodec.applyParagraphStyle(style, to: storage, range: range, settings: qwSettings, theme: qwTheme)
+        resetTypingAttributes(styleHint: style)
+        didChangeText()
+        needsDisplay = true
+    }
+
+    func toggleQuoteParagraph() {
+        guard let storage = textStorage else { return }
+        let loc = min(selectedRange().location, max(0, storage.length - 1))
+        var current: ParagraphStyle = .body
+        if storage.length > 0, let raw = storage.attribute(.qwParagraphStyle, at: loc, effectiveRange: nil) as? String, let s = ParagraphStyle(rawValue: raw) {
+            current = s
+        }
+        applyParagraphStyle(current == .quote ? .body : .quote)
+    }
+
+    func performBold() {
+        guard let storage = textStorage else { return }
+        let range = selectedRange()
+        guard range.length > 0 else { return }
+        AttributedCodec.toggleBold(in: storage, range: range, settings: qwSettings, theme: qwTheme)
+        typingAttributes = storage.attributes(at: range.location, effectiveRange: nil)
+        didChangeText()
+    }
+
+    func performItalic() {
+        guard let storage = textStorage else { return }
+        let range = selectedRange()
+        guard range.length > 0 else { return }
+        AttributedCodec.toggleItalic(in: storage, range: range, settings: qwSettings, theme: qwTheme)
+        typingAttributes = storage.attributes(at: range.location, effectiveRange: nil)
+        didChangeText()
+    }
+
+    private func resetTypingAttributes(styleHint: ParagraphStyle?) {
+        guard let storage = textStorage else { return }
+        guard storage.length > 0 else {
+            typingAttributes = AttributedCodec.typingAttributes(style: styleHint ?? .body, sectionID: "", settings: qwSettings, theme: qwTheme)
+            return
+        }
+        let loc = min(selectedRange().location, storage.length - 1)
+        let attrs = storage.attributes(at: loc, effectiveRange: nil)
+        let style = styleHint ?? AttributedCodec.style(from: attrs)
+        let pid = (attrs[.qwParagraphID] as? String) ?? IDGen.new("p")
+        let sid = (attrs[.qwSectionID] as? String) ?? ""
+        typingAttributes = AttributedCodec.typingAttributes(style: style, sectionID: sid, settings: qwSettings, theme: qwTheme, paragraphID: pid)
+    }
+
+    /// Pressing Return at the end of a heading, quote or image paragraph starts a normal body paragraph next.
+    override func insertNewline(_ sender: Any?) {
+        let sel = selectedRange()
+        let ns = string as NSString
+        var styleAtCaret: ParagraphStyle = .body
+        var sectionID = ""
+        var atParagraphEnd = sel.length == 0
+        var inImageParagraph = false
+        var list: NSTextList? = nil
+        var listParagraphText = ""
+        if ns.length > 0 {
+            let idx = min(sel.location, ns.length - 1)
+            let attrs: [NSAttributedString.Key: Any] = textStorage?.attributes(at: idx, effectiveRange: nil) ?? [:]
+            styleAtCaret = AttributedCodec.style(from: attrs)
+            sectionID = (attrs[.qwSectionID] as? String) ?? ""
+            if sel.length == 0 {
+                atParagraphEnd = sel.location >= ns.length || ns.character(at: sel.location) == 10
+            }
+            if let storage = textStorage {
+                let probe = min(max(0, idx), max(0, ns.length - 1))
+                let paraRange = ns.paragraphRange(for: NSRange(location: probe, length: 0))
+                inImageParagraph = AttributedCodec.paragraphContainsImage(storage, range: paraRange)
+                list = (attrs[.paragraphStyle] as? NSParagraphStyle)?.textLists.first
+                listParagraphText = ns.substring(with: paraRange).trimmingCharacters(in: .newlines)
+            }
+        }
+        super.insertNewline(sender)
+        if styleAtCaret.isList {
+            if atParagraphEnd && listParagraphText.isEmpty {
+                // 空列表项回车：退出列表，回到正文。
+                if let storage = textStorage {
+                    AttributedCodec.applyParagraphStyle(.body, to: storage, range: NSRange(location: min(sel.location, storage.length), length: 0), settings: qwSettings, theme: qwTheme)
+                }
+                typingAttributes = AttributedCodec.typingAttributes(style: .body, sectionID: sectionID, settings: qwSettings, theme: qwTheme)
+            } else if let storage = textStorage {
+                let newLoc = min(sel.location + 1, storage.length)
+                AttributedCodec.applyParagraphStyle(styleAtCaret, to: storage, range: NSRange(location: newLoc, length: 0), settings: qwSettings, theme: qwTheme, list: list)
+                typingAttributes = AttributedCodec.typingAttributes(style: styleAtCaret, sectionID: sectionID, settings: qwSettings, theme: qwTheme, list: list)
+            }
+        } else if atParagraphEnd && (styleAtCaret.isHeading || styleAtCaret == .quote || inImageParagraph) {
+            typingAttributes = AttributedCodec.typingAttributes(style: .body, sectionID: sectionID, settings: qwSettings, theme: qwTheme)
+        }
+    }
+
+    // MARK: - Images
+
+    func applyImageAlignment(_ alignment: ParagraphAlignment) {
+        guard let storage = textStorage else { return }
+        if AttributedCodec.applyImageAlignment(alignment, in: storage, selection: selectedRange()) {
+            needsDisplay = true
+            didChangeText()
+        }
+    }
+
+    func applyImageScale(_ command: ImageScaleCommand) {
+        guard let storage = textStorage else { return }
+        let width = textContainer?.size.width ?? columnWidth
+        if AttributedCodec.applyImageScale(command, in: storage, selection: selectedRange(), maxWidth: width, assetsDir: assetsDir) {
+            needsDisplay = true
+            didChangeText()
+        }
+    }
+
+    func applyImageScale(imageID: String, scale: Double) {
+        guard let storage = textStorage else { return }
+        let width = textContainer?.size.width ?? columnWidth
+        if AttributedCodec.applyImageScale(imageID: imageID, scale: scale, in: storage, maxWidth: width, assetsDir: assetsDir) {
+            needsDisplay = true
+            didChangeText()
+        }
+    }
+
+    func deleteCurrentImage() {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let ranges = AttributedCodec.paragraphRanges(in: ns, range: selectedRange())
+        guard let target = ranges.first(where: { AttributedCodec.paragraphContainsImage(storage, range: $0) }) else { return }
+        var deleteRange = target
+        let allImages = !ranges.isEmpty && ranges.allSatisfy { AttributedCodec.paragraphContainsImage(storage, range: $0) }
+        if allImages, let first = ranges.first, let last = ranges.last {
+            deleteRange = NSRange(location: first.location, length: last.upperBound - first.location)
+        }
+        insertText("", replacementRange: deleteRange)
+        resetTypingToBody()
+    }
+
+    /// 把一段已经以换行结尾的富文本块（图片 / 表格）插入到当前段落之后或空段落处。
+    func insertBlock(_ block: NSAttributedString, fallbackSectionID: String) {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let sel = selectedRange()
+        var sid = fallbackSectionID
+        var insertLocation = 0
+        var replacement = NSRange(location: 0, length: 0)
+        var needsLeadingNewline = false
+
+        if ns.length == 0 {
+            insertLocation = 0
+        } else {
+            let atTrailingEmpty = sel.location >= ns.length && ns.character(at: ns.length - 1) == 10
+            if atTrailingEmpty {
+                insertLocation = ns.length
+                if let s = typingAttributes[.qwSectionID] as? String, !s.isEmpty { sid = s }
+            } else {
+                let probe = min(sel.location, ns.length - 1)
+                let attrs = storage.attributes(at: probe, effectiveRange: nil)
+                if let s = attrs[.qwSectionID] as? String, !s.isEmpty { sid = s }
+                let paraRange = ns.paragraphRange(for: NSRange(location: probe, length: 0))
+                let hasTerminator = ns.character(at: paraRange.upperBound - 1) == 10
+                let contentLength = paraRange.length - (hasTerminator ? 1 : 0)
+                if contentLength == 0 {
+                    if hasTerminator {
+                        insertLocation = paraRange.location
+                        replacement = paraRange
+                    } else {
+                        insertLocation = paraRange.location
+                    }
+                } else if hasTerminator {
+                    insertLocation = paraRange.upperBound
+                } else {
+                    insertLocation = ns.length
+                    needsLeadingNewline = true
+                }
+            }
+        }
+
+        let combined = NSMutableAttributedString()
+        if needsLeadingNewline {
+            let probeIndex = min(max(0, insertLocation - 1), storage.length - 1)
+            let probeAttrs = storage.attributes(at: probeIndex, effectiveRange: nil)
+            var nlAttrs: [NSAttributedString.Key: Any] = [:]
+            for key in [NSAttributedString.Key.paragraphStyle, .qwParagraphStyle, .qwParagraphID, .qwSectionID, .qwAlignment, .qwTableID, .font, .foregroundColor, .qwBold, .qwItalic] {
+                if let value = probeAttrs[key] { nlAttrs[key] = value }
+            }
+            nlAttrs[.qwNextSectionID] = sid
+            combined.append(NSAttributedString(string: "\n", attributes: nlAttrs))
+        }
+        combined.append(block)
+        let targetRange = replacement.length > 0 ? replacement : NSRange(location: insertLocation, length: 0)
+        let bodyTyping = AttributedCodec.typingAttributes(style: .body, sectionID: sid, settings: qwSettings, theme: qwTheme)
+        insertText(combined, replacementRange: targetRange)
+        let total = combined.length
+        let endLocation = (replacement.length > 0 ? replacement.location : insertLocation) + total
+        let length = (string as NSString).length
+        setSelectedRange(NSRange(location: min(endLocation, length), length: 0))
+        typingAttributes = bodyTyping
+        needsDisplay = true
+        scrollCaretToTypewriter()
+    }
+
+    func deleteCurrentTable() {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let ranges = AttributedCodec.paragraphRanges(in: ns, range: selectedRange())
+        guard let target = ranges.first(where: { storage.attribute(.qwTableID, at: $0.location, effectiveRange: nil) as? String != nil }),
+              let tableID = storage.attribute(.qwTableID, at: target.location, effectiveRange: nil) as? String else { return }
+        let full = tableRange(tableID: tableID, target: target, in: ns, storage: storage)
+        insertText("", replacementRange: full)
+        resetTypingToBody()
+    }
+
+    /// 从选中格开始，向两侧扩展出同一张表的完整段落范围。
+    private func tableRange(tableID: String, target: NSRange, in ns: NSString, storage: NSTextStorage) -> NSRange {
+        var startLocation = target.location
+        var cursor = target.location
+        while cursor > 0 {
+            let previous = ns.paragraphRange(for: NSRange(location: cursor - 1, length: 0))
+            guard previous.upperBound == cursor,
+                  let otherID = storage.attribute(.qwTableID, at: previous.location, effectiveRange: nil) as? String,
+                  otherID == tableID else { break }
+            startLocation = previous.location
+            cursor = previous.location
+        }
+        var endLocation = target.upperBound
+        while endLocation < ns.length {
+            let next = ns.paragraphRange(for: NSRange(location: endLocation, length: 0))
+            if next.length == 0 { break }
+            guard let otherID = storage.attribute(.qwTableID, at: next.location, effectiveRange: nil) as? String,
+                  otherID == tableID else { break }
+            endLocation = next.upperBound
+        }
+        return NSRange(location: startLocation, length: endLocation - startLocation)
+    }
+
+    private struct TableContext {
+        let tableID: String
+        let range: NSRange
+        let row: Int
+        let column: Int
+        let rows: Int
+        let columns: Int
+        let sectionID: String
+    }
+
+    private func currentTableContext() -> TableContext? {
+        guard let storage = textStorage else { return nil }
+        let ns = string as NSString
+        guard ns.length > 0 else { return nil }
+        let ranges = AttributedCodec.paragraphRanges(in: ns, range: selectedRange())
+        guard let target = ranges.first(where: { storage.attribute(.qwTableID, at: $0.location, effectiveRange: nil) as? String != nil }),
+              let tableID = storage.attribute(.qwTableID, at: target.location, effectiveRange: nil) as? String else { return nil }
+        let full = tableRange(tableID: tableID, target: target, in: ns, storage: storage)
+        let attrs = storage.attributes(at: target.location, effectiveRange: nil)
+        guard let ps = attrs[.paragraphStyle] as? NSParagraphStyle,
+              let block = ps.textBlocks.compactMap({ $0 as? NSTextTableBlock }).first else { return nil }
+        let sectionID = (attrs[.qwSectionID] as? String) ?? ""
+        let columns = max(1, block.table.numberOfColumns)
+        var rows = block.startingRow + max(1, block.rowSpan)
+        var scan = full.location
+        while scan < full.upperBound {
+            let para = ns.paragraphRange(for: NSRange(location: scan, length: 0))
+            if para.length == 0 { break }
+            let a = storage.attributes(at: scan, effectiveRange: nil)
+            if let p = a[.paragraphStyle] as? NSParagraphStyle,
+               let b = p.textBlocks.compactMap({ $0 as? NSTextTableBlock }).first {
+                rows = max(rows, b.startingRow + max(1, b.rowSpan))
+            }
+            scan = para.upperBound
+        }
+        return TableContext(tableID: tableID, range: full, row: block.startingRow, column: block.startingColumn, rows: max(1, rows), columns: columns, sectionID: sectionID)
+    }
+
+    /// 在当前单元格所在表格中增删行列，并原位替换整张表（保留单元格内容与样式）。
+    @discardableResult
+    func editCurrentTable(_ command: TableEditCommand) -> Bool {
+        guard let storage = textStorage, let ctx = currentTableContext() else { return false }
+        let sub = storage.attributedSubstring(from: ctx.range)
+        let merged = AttributedCodec.extract(from: sub, sectionIDs: ctx.sectionID.isEmpty ? [] : [ctx.sectionID], defaultSectionID: ctx.sectionID)
+        var cells: [AttributedCodec.TableCellContent] = []
+        for item in merged.paragraphs {
+            guard let ref = item.paragraph.table else { continue }
+            cells.append(AttributedCodec.TableCellContent(row: ref.row, column: ref.column, runs: item.paragraph.runs, alignment: item.paragraph.alignment))
+        }
+        var rows = ctx.rows
+        var columns = ctx.columns
+        let targetRow = ctx.row
+        let targetCol = ctx.column
+        var focusRow = targetRow
+        var focusCol = targetCol
+        switch command {
+        case .insertRowAbove, .insertRowBelow:
+            let insertAt = command == .insertRowAbove ? targetRow : targetRow + 1
+            for i in cells.indices where cells[i].row >= insertAt { cells[i].row += 1 }
+            rows += 1
+            focusRow = min(insertAt, rows - 1)
+            focusCol = min(targetCol, columns - 1)
+        case .deleteRow:
+            guard rows > 1 else { return false }
+            cells.removeAll { $0.row == targetRow }
+            for i in cells.indices where cells[i].row > targetRow { cells[i].row -= 1 }
+            rows -= 1
+            focusRow = min(targetRow, rows - 1)
+            focusCol = min(targetCol, columns - 1)
+        case .insertColumnLeft, .insertColumnRight:
+            let insertAt = command == .insertColumnLeft ? targetCol : targetCol + 1
+            for i in cells.indices where cells[i].column >= insertAt { cells[i].column += 1 }
+            columns += 1
+            focusRow = min(targetRow, rows - 1)
+            focusCol = min(insertAt, columns - 1)
+        case .deleteColumn:
+            guard columns > 1 else { return false }
+            cells.removeAll { $0.column == targetCol }
+            for i in cells.indices where cells[i].column > targetCol { cells[i].column -= 1 }
+            columns -= 1
+            focusRow = min(targetRow, rows - 1)
+            focusCol = min(targetCol, columns - 1)
+        }
+        cells = cells.filter { $0.row >= 0 && $0.row < rows && $0.column >= 0 && $0.column < columns }
+        let built = AttributedCodec.tableBlock(rows: rows, columns: columns, cells: cells, tableID: ctx.tableID, sectionID: ctx.sectionID, settings: qwSettings, theme: qwTheme)
+        insertText(built.attributed, replacementRange: ctx.range)
+        let focusKey = focusRow * columns + focusCol
+        let local = built.cellLocations[focusKey] ?? 0
+        let total = (string as NSString).length
+        let location = min(ctx.range.location + local, total)
+        setSelectedRange(NSRange(location: location, length: 0))
+        if storage.length > 0 {
+            let probe = min(location, storage.length - 1)
+            typingAttributes = storage.attributes(at: probe, effectiveRange: nil)
+        }
+        return true
+    }
+
+    /// 当前插入点 / 选区是否位于某个表格单元格内。
+    var isInTable: Bool {
+        guard let storage = textStorage else { return false }
+        let ns = string as NSString
+        guard ns.length > 0 else { return false }
+        let ranges = AttributedCodec.paragraphRanges(in: ns, range: selectedRange())
+        return ranges.contains { storage.attribute(.qwTableID, at: $0.location, effectiveRange: nil) as? String != nil }
+    }
+
+    private func resetTypingToBody() {
+        guard let storage = textStorage else { return }
+        var sid = (typingAttributes[.qwSectionID] as? String) ?? ""
+        if storage.length > 0 {
+            let loc = min(selectedRange().location, storage.length - 1)
+            if let s = storage.attribute(.qwSectionID, at: loc, effectiveRange: nil) as? String, !s.isEmpty {
+                sid = s
+            }
+        }
+        typingAttributes = AttributedCodec.typingAttributes(style: .body, sectionID: sid, settings: qwSettings, theme: qwTheme)
+    }
+
+    /// 光标所在图片段落的对齐方式，供工具栏显示当前状态。
+    var currentImageAlignment: ParagraphAlignment? {
+        guard let storage = textStorage else { return nil }
+        let ranges = AttributedCodec.paragraphRanges(in: string as NSString, range: selectedRange())
+        guard let para = ranges.first(where: { AttributedCodec.paragraphContainsImage(storage, range: $0) }) else { return nil }
+        return AttributedCodec.alignment(from: storage.attributes(at: para.location, effectiveRange: nil)) ?? .center
+    }
+
+    private func imageRef(inParagraph range: NSRange) -> ImageRef? {
+        guard let storage = textStorage, range.length > 0 else { return nil }
+        var result: ImageRef?
+        storage.enumerateAttribute(.attachment, in: range, options: []) { value, _, stop in
+            if let attachment = value as? QWImageAttachment {
+                result = attachment.ref
+                stop.pointee = true
+            }
+        }
+        return result
+    }
+
+    // MARK: - Context menu (image / table)
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        guard let storage = textStorage else { return menu }
+        let point = convert(event.locationInWindow, from: nil)
+        let ns = string as NSString
+        let clicked = characterIndexForInsertion(at: point)
+        if clicked != NSNotFound, ns.length > 0 {
+            let sel = selectedRange()
+            let inSelection = sel.length > 0 && clicked >= sel.location && clicked <= sel.location + sel.length
+            if !inSelection {
+                setSelectedRange(NSRange(location: min(clicked, ns.length), length: 0))
+            }
+        }
+        let ranges = AttributedCodec.paragraphRanges(in: ns, range: selectedRange())
+        let hasText = ns.length > 0
+        let hasSelection = selectedRange().length > 0
+        let attrs: [NSAttributedString.Key: Any]
+        if let para = ranges.first, storage.length > 0 {
+            attrs = storage.attributes(at: min(para.location, storage.length - 1), effectiveRange: nil)
+        } else {
+            attrs = [:]
+        }
+
+        // AI 协作：选区入对话框 + 快捷写作动作。
+        let addTitle = hasSelection ? L("把选区加入 AI 对话框") : L("把当前段落加入 AI 对话框")
+        let addItem = NSMenuItem(title: addTitle, action: #selector(qwMenuAddSelectionToAI(_:)), keyEquivalent: "u")
+        addItem.keyEquivalentModifierMask = .control
+        addItem.target = self
+        addItem.isEnabled = hasText && onContextMenuAddSelectionToAI != nil
+        menu.addItem(addItem)
+
+        let aiRoot = NSMenuItem(title: L("AI 写作"), action: nil, keyEquivalent: "")
+        let aiMenu = NSMenu(title: L("AI 写作"))
+        for action in [AIAction.improve, .tighten, .expand, .verifySource, .continueWriting] {
+            let item = NSMenuItem(title: action.title, action: #selector(qwMenuAIAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action.rawValue
+            item.isEnabled = hasText && onContextMenuAIAction != nil
+            aiMenu.addItem(item)
+        }
+        aiRoot.submenu = aiMenu
+        menu.addItem(aiRoot)
+
+        menu.addItem(.separator())
+
+        // 基础编辑与段落样式（替代系统默认的查询 / 翻译 / 自动填充等菜单）。
+        for (title, selector) in [
+            (L("剪切"), #selector(cut(_:))),
+            (L("拷贝"), #selector(copy(_:))),
+            (L("粘贴"), #selector(paste(_:))),
+            (L("全选"), #selector(selectAll(_:))),
+        ] {
+            let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            menu.addItem(item)
+        }
+
+        let styleRoot = NSMenuItem(title: L("段落样式"), action: nil, keyEquivalent: "")
+        let styleMenu = NSMenu(title: L("段落样式"))
+        let currentStyle = attrs[.qwParagraphStyle] as? String
+        for (title, raw) in [
+            (L("正文"), "body"), (L("标题 1"), "h1"), (L("标题 2"), "h2"),
+            (L("标题 3"), "h3"), (L("引用块"), "quote"),
+        ] {
+            let item = NSMenuItem(title: title, action: #selector(qwMenuParagraphStyle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = raw
+            if currentStyle == raw { item.state = .on }
+            styleMenu.addItem(item)
+        }
+        styleRoot.submenu = styleMenu
+        menu.addItem(styleRoot)
+
+        guard let para = ranges.first, storage.length > 0 else { return menu }
+
+        if AttributedCodec.paragraphContainsImage(storage, range: para) {
+            menu.addItem(.separator())
+            let currentAlignment = AttributedCodec.alignment(from: attrs)
+            let alignRoot = NSMenuItem(title: L("图片对齐"), action: nil, keyEquivalent: "")
+            let alignMenu = NSMenu(title: L("图片对齐"))
+            for alignment in ParagraphAlignment.allCases {
+                let item = NSMenuItem(title: alignment.displayName, action: #selector(qwMenuImageAlign(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = alignment.rawValue
+                if currentAlignment == alignment { item.state = .on }
+                alignMenu.addItem(item)
+            }
+            alignRoot.submenu = alignMenu
+            menu.addItem(alignRoot)
+
+            let scaleRoot = NSMenuItem(title: L("图片大小"), action: nil, keyEquivalent: "")
+            let scaleMenu = NSMenu(title: L("图片大小"))
+            let options: [(String, Int)] = [(L("适应栏宽"), 0), (L("原始大小"), 1), ("75%", 2), ("50%", 3), (L("放大 10%"), 4), (L("缩小 10%"), 5)]
+            let ref = imageRef(inParagraph: para)
+            for (title, tag) in options {
+                let item = NSMenuItem(title: title, action: #selector(qwMenuImageScale(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = tag
+                if let ref {
+                    switch tag {
+                    case 1: if abs(ref.scale - 1.0) < 0.01 { item.state = .on }
+                    case 2: if abs(ref.scale - 0.75) < 0.01 { item.state = .on }
+                    case 3: if abs(ref.scale - 0.5) < 0.01 { item.state = .on }
+                    default: break
+                    }
+                }
+                scaleMenu.addItem(item)
+            }
+            scaleRoot.submenu = scaleMenu
+            menu.addItem(scaleRoot)
+
+            let editItem = NSMenuItem(title: L("编辑图像…"), action: #selector(qwMenuEditImage(_:)), keyEquivalent: "")
+            editItem.target = self
+            menu.addItem(editItem)
+
+            let deleteItem = NSMenuItem(title: L("删除图片"), action: #selector(qwMenuDeleteImage(_:)), keyEquivalent: "")
+            deleteItem.target = self
+            menu.addItem(deleteItem)
+        } else if attrs[.qwTableID] != nil {
+            menu.addItem(.separator())
+            addTableMenuItem(L("在上方插入行"), tag: 0, to: menu)
+            addTableMenuItem(L("在下方插入行"), tag: 1, to: menu)
+            addTableMenuItem(L("删除行"), tag: 2, to: menu)
+            menu.addItem(.separator())
+            addTableMenuItem(L("在左侧插入列"), tag: 3, to: menu)
+            addTableMenuItem(L("在右侧插入列"), tag: 4, to: menu)
+            addTableMenuItem(L("删除列"), tag: 5, to: menu)
+            menu.addItem(.separator())
+            let deleteItem = NSMenuItem(title: L("删除表格"), action: #selector(qwMenuDeleteTable(_:)), keyEquivalent: "")
+            deleteItem.target = self
+            menu.addItem(deleteItem)
+        }
+        return menu
+    }
+
+    private func addTableMenuItem(_ title: String, tag: Int, to menu: NSMenu) {
+        let item = NSMenuItem(title: title, action: #selector(qwMenuTableEdit(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = tag
+        menu.addItem(item)
+    }
+
+    @objc private func qwMenuAddSelectionToAI(_ sender: NSMenuItem) {
+        window?.makeFirstResponder(self)
+        onContextMenuAddSelectionToAI?()
+    }
+
+    @objc private func qwMenuAIAction(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let action = AIAction(rawValue: raw) else { return }
+        window?.makeFirstResponder(self)
+        onContextMenuAIAction?(action)
+    }
+
+    @objc private func qwMenuParagraphStyle(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let style = ParagraphStyle(rawValue: raw) else { return }
+        window?.makeFirstResponder(self)
+        applyParagraphStyle(style)
+    }
+
+    @objc private func qwMenuTableEdit(_ sender: NSMenuItem) {
+        window?.makeFirstResponder(self)
+        let commands: [TableEditCommand] = [.insertRowAbove, .insertRowBelow, .deleteRow, .insertColumnLeft, .insertColumnRight, .deleteColumn]
+        guard commands.indices.contains(sender.tag) else { return }
+        editCurrentTable(commands[sender.tag])
+    }
+
+    @objc private func qwMenuImageAlign(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let alignment = ParagraphAlignment(rawValue: raw) else { return }
+        window?.makeFirstResponder(self)
+        applyImageAlignment(alignment)
+    }
+
+    @objc private func qwMenuImageScale(_ sender: NSMenuItem) {
+        window?.makeFirstResponder(self)
+        let command: ImageScaleCommand
+        switch sender.tag {
+        case 0: command = .fitWidth
+        case 1: command = .actualSize
+        case 2: command = .percent(0.75)
+        case 3: command = .percent(0.5)
+        case 4: command = .enlarge
+        default: command = .shrink
+        }
+        applyImageScale(command)
+    }
+
+    @objc private func qwMenuEditImage(_ sender: Any?) {
+        window?.makeFirstResponder(self)
+        onEditImage?()
+    }
+
+    @objc private func qwMenuDeleteImage(_ sender: Any?) {
+        window?.makeFirstResponder(self)
+        deleteCurrentImage()
+    }
+
+    @objc private func qwMenuDeleteTable(_ sender: Any?) {
+        window?.makeFirstResponder(self)
+        deleteCurrentTable()
+    }
+
+    // MARK: - Escape
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 && !hasMarkedText() {
+            if onEscape?() == true { return }
+        }
+        // ⌃U：把当前选区（无选区时为当前段落）加入 AI 对话框，优先于 NSTextView 默认按键绑定。
+        if !hasMarkedText(),
+           event.modifierFlags.contains(.control),
+           !event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "u" {
+            onContextMenuAddSelectionToAI?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !hasMarkedText(), onEscape?() == true { return }
+    }
+
+    // MARK: - Plain text paste keeps the document clean; image paste inserts a figure
+
+    override func paste(_ sender: Any?) {
+        let pasteboard = NSPasteboard.general
+        let text = pasteboard.string(forType: .string) ?? ""
+        if text.isEmpty,
+           let image = pasteboard.readObjects(forClasses: [NSImage.self], options: nil)?.first as? NSImage,
+           onPasteImage?(image) == true {
+            return
+        }
+        guard !text.isEmpty else { return }
+        insertText(text, replacementRange: selectedRange())
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        paste(sender)
+    }
+
+    // MARK: - Typewriter scrolling
+
+    func scrollCaretToTypewriter() {
+        guard isTypewriterEnabled, let scroll = enclosingScrollView, let window, window.isVisible else { return }
+        let range = selectedRange()
+        let screenRect = firstRect(forCharacterRange: NSRange(location: range.location, length: 0), actualRange: nil)
+        let windowRect = window.convertFromScreen(screenRect)
+        let viewRect = convert(windowRect, from: nil)
+        let clip = scroll.contentView
+        let visibleHeight = clip.bounds.height
+        guard visibleHeight > 0 else { return }
+        let targetY = viewRect.minY - visibleHeight * 0.33
+        let maxY = max(0, frame.height - visibleHeight)
+        let clamped = min(max(targetY, 0), maxY)
+        if abs(clip.bounds.origin.y - clamped) > 0.5 {
+            clip.scroll(to: NSPoint(x: 0, y: clamped))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    // MARK: - Background drawing
+
+    /// Scrivener 式「淡化背景」：把当前段落之外的可见文字覆上一层纸色，只亮起正在写的段落。
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawListMarkers(in: dirtyRect)
+        guard focusDimLevel > 0, isEditorActive,
+              let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
+        let ns = storage.string as NSString
+        let caret = min(max(0, selectedRange().location), ns.length - 1)
+        let caretPara = ns.paragraphRange(for: NSRange(location: caret, length: 0))
+        let origin = textContainerOrigin
+        let containerRect = dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphRange = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+        guard glyphRange.length > 0 else { return }
+        let path = NSBezierPath()
+        path.append(NSBezierPath(rect: dirtyRect))
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, glyphs, _ in
+            let charIndex = layoutManager.characterIndexForGlyph(at: glyphs.location)
+            if caretPara.contains(charIndex) {
+                let r = lineRect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -18, dy: 0)
+                path.append(NSBezierPath(rect: r))
+            }
+        }
+        path.windingRule = .evenOdd
+        qwTheme.nsEditorBackground.withAlphaComponent(CGFloat(focusDimLevel) * 0.72).setFill()
+        path.fill()
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let layoutManager, let textContainer, let storage = textStorage else { return }
+        let origin = textContainerOrigin
+        let containerRect = rect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphRange = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+        guard layoutManager.numberOfGlyphs > 0, glyphRange.length > 0 else { return }
+        let ns = storage.string as NSString
+
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, usedRect, _, glyphs, _ in
+            let charIndex = layoutManager.characterIndexForGlyph(at: glyphs.location)
+            guard charIndex < ns.length else { return }
+            let attrs = storage.attributes(at: charIndex, effectiveRange: nil)
+            if !self.volumeLabels.isEmpty, charIndex > 0,
+               ns.paragraphRange(for: NSRange(location: charIndex, length: 0)).location == charIndex,
+               let sid = attrs[.qwSectionID] as? String,
+               let title = self.volumeLabels[sid],
+               let firstSID = storage.attribute(.qwSectionID, at: 0, effectiveRange: nil) as? String,
+               sid != firstSID {
+                let lineInView = lineRect.offsetBy(dx: origin.x, dy: origin.y)
+                let y = lineInView.minY - 10
+                let x = origin.x
+                let w = textContainer.size.width
+                self.qwTheme.nsHairline.setFill()
+                NSBezierPath(rect: NSRect(x: x, y: y, width: w, height: 1)).fill()
+                let labelAttrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+                    .foregroundColor: self.qwTheme.nsSecondaryText
+                ]
+                let label = " \(title) " as NSString
+                let size = label.size(withAttributes: labelAttrs)
+                let labelX = x + (w - size.width) / 2
+                self.qwTheme.nsEditorBackground.setFill()
+                NSBezierPath(rect: NSRect(x: labelX - 6, y: y - 6, width: size.width + 12, height: 14)).fill()
+                label.draw(at: NSPoint(x: labelX, y: y - 4), withAttributes: labelAttrs)
+            }
+            if AttributedCodec.style(from: attrs) == .quote {
+                let lineInView = lineRect.offsetBy(dx: origin.x, dy: origin.y)
+                let ruleX = usedRect.minX + origin.x - 13
+                let ruleRect = NSRect(x: ruleX, y: lineInView.minY + 3, width: 2, height: max(0, lineInView.height - 6))
+                self.qwTheme.nsQuoteRule.setFill()
+                NSBezierPath(rect: ruleRect).fill()
+            }
+        }
+
+        if isCurrentLineHighlightEnabled, let lineRect = caretLineRect() {
+            let highlight = NSRect(x: origin.x - 18, y: lineRect.minY, width: max(0, textContainer.size.width + 36), height: lineRect.height)
+            qwTheme.nsAccent.withAlphaComponent(0.035).setFill()
+            NSBezierPath(rect: highlight).fill()
+        }
+    }
+
+    /// TextKit 1 的 NSTextView 不会为 `NSTextList` 自动绘制标记，这里按段落样式自行绘制
+    /// 项目符号与递增编号（1. / 1) / A. / i. 等），并把标记放在悬挂缩进的左侧留白中。
+    private func drawListMarkers(in dirtyRect: NSRect) {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
+        let ns = storage.string as NSString
+        let origin = textContainerOrigin
+        let containerRect = dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphRange = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+        guard glyphRange.length > 0 else { return }
+        let base = CGFloat(qwSettings.fontSize)
+        let gap = base * 0.55
+        let markerFont = FontLibrary.font(name: qwSettings.fontName, size: base, bold: false, italic: false)
+        let markerColor = qwTheme.nsSecondaryText
+
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, usedRect, _, glyphs, _ in
+            guard glyphs.length > 0 else { return }
+            let charIndex = layoutManager.characterIndexForGlyph(at: glyphs.location)
+            guard charIndex < ns.length else { return }
+            let paraRange = ns.paragraphRange(for: NSRange(location: charIndex, length: 0))
+            // 只在段落的第一个行片段上绘制一次标记。
+            guard charIndex == paraRange.location else { return }
+            let attrs = storage.attributes(at: charIndex, effectiveRange: nil)
+            guard attrs[.qwTableID] == nil, attrs[.attachment] == nil else { return }
+            let style = AttributedCodec.style(from: attrs)
+            guard style.isList else { return }
+
+            let ordinal = self.listOrdinal(paragraphStart: paraRange.location, style: style, ns: ns, storage: storage)
+            let marker = ListMarker.text(style: style, index: ordinal)
+            guard !marker.isEmpty else { return }
+
+            let paraStyle = attrs[.paragraphStyle] as? NSParagraphStyle
+            let textStart = paraStyle?.firstLineHeadIndent ?? max(0, usedRect.minX)
+            let markerAttrs: [NSAttributedString.Key: Any] = [
+                .font: markerFont,
+                .foregroundColor: markerColor,
+            ]
+            let markerText = marker as NSString
+            let markerWidth = markerText.size(withAttributes: markerAttrs).width
+            // 用首个字形的排版基线对齐，保证标记与正文首行在同一基线上。
+            let glyphIndex = glyphs.location
+            let baseline = origin.y + lineRect.minY + layoutManager.location(forGlyphAt: glyphIndex).y
+            let x = origin.x + textStart - gap - markerWidth
+            let y = baseline - markerFont.ascender
+            markerText.draw(at: NSPoint(x: x, y: y), withAttributes: markerAttrs)
+        }
+    }
+
+    /// 当前列表项在同款连续列表中的序号（从 1 开始）；样式切换或普通段落会重新起编号。
+    private func listOrdinal(paragraphStart: Int, style: ParagraphStyle, ns: NSString, storage: NSTextStorage) -> Int {
+        guard ListMarker.isNumbered(style) else { return 1 }
+        var count = 1
+        var start = paragraphStart
+        while start > 0 {
+            let prevRange = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
+            guard prevRange.location < start else { break }
+            let prevAttrs = storage.attributes(at: prevRange.location, effectiveRange: nil)
+            guard prevAttrs[.qwTableID] == nil, prevAttrs[.attachment] == nil,
+                  AttributedCodec.style(from: prevAttrs) == style else { break }
+            count += 1
+            start = prevRange.location
+        }
+        return count
+    }
+
+    private func caretLineRect() -> NSRect? {
+        guard let layoutManager, let storage = textStorage, storage.length > 0 else { return nil }
+        let origin = textContainerOrigin
+        let caret = selectedRange().location
+        let index = caret >= storage.length ? storage.length - 1 : max(0, caret)
+        let glyph = layoutManager.glyphIndexForCharacter(at: index)
+        guard glyph < layoutManager.numberOfGlyphs else {
+            let extra = layoutManager.extraLineFragmentRect
+            return extra.height > 0 ? extra.offsetBy(dx: origin.x, dy: origin.y) : nil
+        }
+        let rect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        return rect.offsetBy(dx: origin.x, dy: origin.y)
+    }
+}

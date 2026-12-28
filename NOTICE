@@ -1,0 +1,36 @@
+Quill (QuillApp writing software)
+Copyright 2026 Quill contributors
+
+Project URL (planned): https://github.com/QuillApp
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+Third-party code and fonts
+--------------------------
+No third-party source code or font files are distributed with this repository.
+The app relies only on macOS system frameworks (SwiftUI, AppKit, SQLite/FTS5,
+Accelerate, PDFKit, etc.) and system fonts (Songti SC, PingFang SC, etc.).
+Font licenses belong to Apple Inc. and the respective original right holders.
+
+Trademark notice
+----------------
+"Quill" (specifically the QuillApp writing software), the Quill feather-quill
+application icon (AppIcon), and related project identifiers are brand
+identifiers of the Quill project. The trademark claim covers only the branding
+of this writing software and does not restrict the copyright or patent rights
+granted under the Apache License 2.0 (see Section 6 of the License), nor does
+it affect prior rights of third parties (such as other products named "Quill",
+including the Quill rich-text editor / quilljs). Forks and derivative products
+must rename the product and replace the icon; they may not use "Quill" or
+"QuillApp" as a product name. See TRADEMARK.md for the full policy.
+
+本软件以 Apache License 2.0 发布，不随仓库分发任何第三方代码或字体文件；
+仅依赖 macOS 系统框架（SwiftUI、AppKit、SQLite/FTS5、Accelerate 等）与系统
+字体（宋体、苹方等），字体授权归 Apple 及原权利人所有。
+
+商标声明：「Quill（QuillApp 写作软件）」名称、羽毛笔应用图标及相关项目标识
+是本项目的品牌标识。该主张仅针对本写作软件的品牌，不限制 Apache License 2.0
+授予的代码著作权与专利权（见许可第 6 条），也不影响第三方在先权利（例如其他
+名为 Quill 的产品，包括 Quill 富文本编辑器 / quilljs）。分叉或衍生产品必须
+改名并更换图标，不得使用 Quill / QuillApp 作为产品名；完整说明见 TRADEMARK.md。

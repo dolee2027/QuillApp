@@ -1,0 +1,735 @@
+// Copyright 2026 Quill contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import AppKit
+import Combine
+import QuietWriteCore
+
+@MainActor
+final class EditorController: NSObject, ObservableObject {
+    weak var textView: CompositionTextView?
+    weak var editorContainer: EditorContainerView?
+
+    @Published var headings: [HeadingItem] = []
+    @Published var currentHeadingID: String? = nil
+    @Published var wordCount: Int = 0
+    @Published var selectionLength: Int = 0
+    @Published var selectionAnchor: CGPoint? = nil
+    @Published private(set) var docRevision: Int = 0
+    @Published var hasLoadedDocument: Bool = false
+
+    // 查找与替换（范围限定当前编辑器：正文或当前资料）
+    @Published var isFindBarVisible = false
+    @Published private(set) var findQuery = ""
+    @Published var replaceText = ""
+    @Published private(set) var findMatchCount = 0
+    @Published private(set) var findCurrentIndex = 0
+    private var findMatches: [NSRange] = []
+
+    private(set) var currentSectionIDs: [String] = []
+    private var currentSettings = AppSettings()
+    private var currentTheme = AppTheme.paper
+    /// 当前创作项目的 assets/ 目录，用于读写正文中的图片文件。
+    var assetsDir: URL? {
+        didSet { textView?.assetsDir = assetsDir }
+    }
+
+    private var pendingMerged: MergedDoc?
+    private var pendingSettings: AppSettings?
+    private var pendingTheme: AppTheme?
+    private var pendingJump: Int?
+
+    private var pendingVolumeLabels: [String: String] = [:]
+    private(set) var volumeLabels: [String: String] = [:]
+
+    var onDocumentChanged: ((MergedDoc) -> Void)?
+    var onCursorPause: ((String) -> Void)?
+    var onCitationClicked: ((String) -> Void)?
+    var onEscapeRequested: (() -> Bool)?
+    var onEditImage: ((ImageRef) -> Void)?
+    var onAIAction: ((AIAction) -> Void)?
+    var onAddSelectionToAI: (() -> Void)?
+
+    var defaultSectionID: String { currentSectionIDs.first ?? "" }
+
+    // MARK: - Lifecycle
+
+    func attach(textView: CompositionTextView, container: EditorContainerView) {
+        self.textView = textView
+        self.editorContainer = container
+        textView.assetsDir = assetsDir
+        textView.onEscape = { [weak self] in
+            self?.onEscapeRequested?() ?? false
+        }
+        textView.onPasteImage = { [weak self] image in
+            self?.insertImage(image: image) ?? false
+        }
+        textView.onEditImage = { [weak self] in
+            guard let ref = self?.textView?.currentImageRef else { return }
+            self?.onEditImage?(ref)
+        }
+        textView.onFocusChange = { [weak self] in
+            self?.refreshDerived()
+        }
+        textView.onContextMenuAIAction = { [weak self] action in
+            self?.onAIAction?(action)
+        }
+        textView.onContextMenuAddSelectionToAI = { [weak self] in
+            self?.onAddSelectionToAI?()
+        }
+        if let merged = pendingMerged {
+            let ids = currentSectionIDs
+            let settings = pendingSettings ?? currentSettings
+            let theme = pendingTheme ?? currentTheme
+            pendingMerged = nil
+            apply(merged: merged, sectionIDs: ids, settings: settings, theme: theme, preserveSelection: false, volumeLabels: pendingVolumeLabels)
+            if let pending = pendingJump {
+                pendingJump = nil
+                jump(toUTF16: pending)
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.makeFirstResponder()
+        }
+    }
+
+    func detach() {
+        textView = nil
+        editorContainer = nil
+        hasLoadedDocument = false
+        selectionLength = 0
+        selectionAnchor = nil
+        isFindBarVisible = false
+        findMatches = []
+        findMatchCount = 0
+        findCurrentIndex = 0
+    }
+
+    func present(merged: MergedDoc, sectionIDs: [String], settings: AppSettings, theme: AppTheme, volumeLabels: [String: String] = [:]) {
+        currentSectionIDs = sectionIDs
+        currentSettings = settings
+        currentTheme = theme
+        self.volumeLabels = volumeLabels
+        if textView != nil {
+            apply(merged: merged, sectionIDs: sectionIDs, settings: settings, theme: theme, preserveSelection: false, volumeLabels: volumeLabels)
+        } else {
+            pendingMerged = merged
+            pendingSettings = settings
+            pendingTheme = theme
+            pendingVolumeLabels = volumeLabels
+        }
+    }
+
+    private func apply(merged: MergedDoc, sectionIDs: [String], settings: AppSettings, theme: AppTheme, preserveSelection: Bool, volumeLabels: [String: String] = [:]) {
+        guard let tv = textView, let storage = tv.textStorage else { return }
+        let savedSelection = preserveSelection ? tv.selectedRange() : NSRange(location: 0, length: 0)
+        tv.configure(settings: settings, theme: theme)
+        tv.assetsDir = assetsDir
+        tv.volumeLabels = volumeLabels
+        let attributed = AttributedCodec.build(merged: merged, settings: settings, theme: theme, assetsDir: assetsDir, volumeLabels: volumeLabels)
+        storage.beginEditing()
+        storage.setAttributedString(attributed)
+        storage.endEditing()
+        let length = storage.length
+        tv.setSelectedRange(NSRange(location: min(savedSelection.location, length), length: 0))
+        tv.typingAttributes = AttributedCodec.typingAttributes(style: .body, sectionID: sectionIDs.first ?? "", settings: settings, theme: theme)
+        tv.undoManager?.removeAllActions()
+        editorContainer?.relayoutTextHeight()
+        docRevision = 0
+        hasLoadedDocument = true
+        refreshDerived()
+        if isFindBarVisible {
+            refreshFind(resetToFirst: false, scrollToMatch: false)
+        }
+        if !preserveSelection {
+            tv.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        }
+    }
+
+    func applyPresentation(settings: AppSettings, theme: AppTheme) {
+        currentSettings = settings
+        currentTheme = theme
+        guard let tv = textView, let storage = tv.textStorage else { return }
+        let merged = AttributedCodec.extract(from: storage, sectionIDs: currentSectionIDs, defaultSectionID: defaultSectionID)
+        let selection = tv.selectedRange()
+        tv.configure(settings: settings, theme: theme)
+        tv.assetsDir = assetsDir
+        let attributed = AttributedCodec.build(merged: merged, settings: settings, theme: theme, assetsDir: assetsDir, volumeLabels: volumeLabels)
+        storage.beginEditing()
+        storage.setAttributedString(attributed)
+        storage.endEditing()
+        let length = storage.length
+        tv.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
+        tv.typingAttributes = AttributedCodec.typingAttributes(style: .body, sectionID: currentSectionIDs.first ?? "", settings: settings, theme: theme)
+        editorContainer?.relayoutTextHeight()
+        refreshDerived()
+        if isFindBarVisible {
+            refreshFind(resetToFirst: false, scrollToMatch: false)
+        }
+    }
+
+    // MARK: - Reading state
+
+    func currentMerged() -> MergedDoc? {
+        guard let storage = textView?.textStorage else { return nil }
+        return AttributedCodec.extract(from: storage, sectionIDs: currentSectionIDs, defaultSectionID: defaultSectionID)
+    }
+
+    func selectedRange() -> NSRange {
+        textView?.selectedRange() ?? NSRange(location: 0, length: 0)
+    }
+
+    func text(in range: NSRange) -> String {
+        guard let ns = textView?.string as NSString?, range.location != NSNotFound, range.location >= 0, range.upperBound <= ns.length else {
+            return ""
+        }
+        return ns.substring(with: range)
+    }
+
+    var currentParagraphText: String {
+        guard let tv = textView else { return "" }
+        let ns = tv.string as NSString
+        guard ns.length > 0 else { return "" }
+        let sel = tv.selectedRange()
+        if sel.length > 0 && sel.upperBound <= ns.length {
+            return ns.substring(with: sel)
+        }
+        let probe = min(max(0, sel.location), ns.length - 1)
+        let range = ns.paragraphRange(for: NSRange(location: probe, length: 0))
+        return ns.substring(with: range).trimmingCharacters(in: .newlines)
+    }
+
+    /// Selection if present, otherwise the current paragraph content range (without trailing newline).
+    func contextTargetRange() -> NSRange {
+        guard let tv = textView else { return NSRange(location: 0, length: 0) }
+        let sel = tv.selectedRange()
+        if sel.length > 0 { return sel }
+        let ns = tv.string as NSString
+        guard ns.length > 0 else { return NSRange(location: 0, length: 0) }
+        let probe = min(max(0, sel.location), ns.length - 1)
+        var paraRange = ns.paragraphRange(for: NSRange(location: probe, length: 0))
+        if paraRange.length > 0 && ns.character(at: paraRange.upperBound - 1) == 10 {
+            paraRange.length -= 1
+        }
+        return paraRange
+    }
+
+    /// 包含指定 UTF-16 位置（光标）的段落范围（去掉结尾换行）。
+    func paragraphRange(containing location: Int) -> NSRange {
+        guard let tv = textView else { return NSRange(location: 0, length: 0) }
+        let ns = tv.string as NSString
+        guard ns.length > 0 else { return NSRange(location: 0, length: 0) }
+        let probe = min(max(0, location), ns.length - 1)
+        var paraRange = ns.paragraphRange(for: NSRange(location: probe, length: 0))
+        if paraRange.length > 0 && ns.character(at: paraRange.upperBound - 1) == 10 {
+            paraRange.length -= 1
+        }
+        return paraRange
+    }
+
+    // MARK: - Find & Replace
+
+    var findStatusText: String {
+        if findQuery.isEmpty { return "" }
+        if findMatchCount == 0 { return L("无匹配") }
+        return "\(findCurrentIndex + 1)/\(findMatchCount)"
+    }
+
+    func showFindBar() {
+        guard textView != nil else { return }
+        if !isFindBarVisible {
+            isFindBarVisible = true
+            if let tv = textView {
+                let sel = tv.selectedRange()
+                let ns = tv.string as NSString
+                if sel.length > 0, sel.upperBound <= ns.length {
+                    let selected = ns.substring(with: sel)
+                    if !selected.contains("\n"), !selected.contains("\u{FFFC}"), selected.count <= 120 {
+                        findQuery = selected
+                    }
+                }
+            }
+        }
+        refreshFind(resetToFirst: true)
+    }
+
+    func hideFindBar() {
+        guard isFindBarVisible else { return }
+        isFindBarVisible = false
+        findMatches = []
+        findMatchCount = 0
+        findCurrentIndex = 0
+        clearFindHighlights()
+        makeFirstResponder()
+    }
+
+    func updateFindQuery(_ query: String) {
+        guard findQuery != query else { return }
+        findQuery = query
+        refreshFind(resetToFirst: true)
+    }
+
+    func findNext() {
+        guard !findMatches.isEmpty else { return }
+        findCurrentIndex = (findCurrentIndex + 1) % findMatches.count
+        focusCurrentFindMatch()
+        highlightFindMatches()
+    }
+
+    func findPrevious() {
+        guard !findMatches.isEmpty else { return }
+        findCurrentIndex = (findCurrentIndex - 1 + findMatches.count) % findMatches.count
+        focusCurrentFindMatch()
+        highlightFindMatches()
+    }
+
+    func replaceCurrentMatch() {
+        guard let tv = textView, !findQuery.isEmpty, findMatches.indices.contains(findCurrentIndex) else { return }
+        let range = findMatches[findCurrentIndex]
+        let ns = tv.string as NSString
+        guard range.upperBound <= ns.length, ns.substring(with: range).caseInsensitiveCompare(findQuery) == .orderedSame else {
+            refreshFind(resetToFirst: true)
+            return
+        }
+        let replacement = replaceText
+        tv.insertText(replacement, replacementRange: range)
+        let matches = collectFindMatches()
+        findMatches = matches
+        findMatchCount = matches.count
+        guard !matches.isEmpty else {
+            findCurrentIndex = 0
+            clearFindHighlights()
+            return
+        }
+        let anchor = range.location + (replacement as NSString).length
+        findCurrentIndex = matches.firstIndex(where: { $0.location >= anchor }) ?? 0
+        highlightFindMatches()
+        focusCurrentFindMatch()
+    }
+
+    func replaceAllMatches() {
+        guard let tv = textView, let storage = tv.textStorage, !findQuery.isEmpty, !findMatches.isEmpty else { return }
+        let length = (tv.string as NSString).length
+        let validRanges = findMatches.filter { $0.upperBound <= length && $0.length > 0 }
+        guard !validRanges.isEmpty else {
+            refreshFind(resetToFirst: true)
+            return
+        }
+        let replacement = replaceText
+        let ranges = validRanges.map { NSValue(range: $0) }
+        let replacementStrings = Array(repeating: replacement, count: validRanges.count)
+        guard tv.shouldChangeText(inRanges: ranges, replacementStrings: replacementStrings) else { return }
+        storage.beginEditing()
+        for range in validRanges.reversed() {
+            storage.replaceCharacters(in: range, with: replacement)
+        }
+        storage.endEditing()
+        tv.didChangeText()
+        refreshFindAfterEdit()
+    }
+
+    private func collectFindMatches() -> [NSRange] {
+        guard let tv = textView, !findQuery.isEmpty else { return [] }
+        let ns = tv.string as NSString
+        guard ns.length > 0 else { return [] }
+        var matches: [NSRange] = []
+        var search = NSRange(location: 0, length: ns.length)
+        while search.length > 0 {
+            let found = ns.range(of: findQuery, options: [.caseInsensitive], range: search)
+            if found.location == NSNotFound || found.length == 0 { break }
+            matches.append(found)
+            let next = found.upperBound
+            if next >= ns.length { break }
+            search = NSRange(location: next, length: ns.length - next)
+        }
+        return matches
+    }
+
+    private func refreshFind(resetToFirst: Bool, scrollToMatch: Bool = true) {
+        guard isFindBarVisible, textView != nil else {
+            findMatches = []
+            findMatchCount = 0
+            findCurrentIndex = 0
+            clearFindHighlights()
+            return
+        }
+        let matches = collectFindMatches()
+        findMatches = matches
+        findMatchCount = matches.count
+        guard !matches.isEmpty else {
+            findCurrentIndex = 0
+            clearFindHighlights()
+            return
+        }
+        if resetToFirst {
+            let sel = textView?.selectedRange() ?? NSRange(location: 0, length: 0)
+            findCurrentIndex = matches.firstIndex(where: { $0.upperBound > sel.location }) ?? 0
+        } else {
+            findCurrentIndex = min(max(0, findCurrentIndex), matches.count - 1)
+        }
+        highlightFindMatches()
+        if scrollToMatch {
+            focusCurrentFindMatch()
+            highlightFindMatches()
+        }
+    }
+
+    private func refreshFindAfterEdit() {
+        guard isFindBarVisible, textView != nil else { return }
+        let matches = collectFindMatches()
+        findMatches = matches
+        findMatchCount = matches.count
+        guard !matches.isEmpty else {
+            findCurrentIndex = 0
+            clearFindHighlights()
+            return
+        }
+        findCurrentIndex = min(max(0, findCurrentIndex), matches.count - 1)
+        highlightFindMatches()
+    }
+
+    /// 选中当前命中并滚动可见；不抢走查找框的输入焦点。
+    private func focusCurrentFindMatch() {
+        guard let tv = textView, findMatches.indices.contains(findCurrentIndex) else { return }
+        let range = findMatches[findCurrentIndex]
+        let length = (tv.string as NSString).length
+        guard range.upperBound <= length else { return }
+        tv.setSelectedRange(range)
+        tv.scrollRangeToVisible(range)
+    }
+
+    private func highlightFindMatches() {
+        guard let tv = textView, let layout = tv.layoutManager else { return }
+        let length = (tv.string as NSString).length
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+        guard isFindBarVisible else { return }
+        for (i, range) in findMatches.enumerated() where range.upperBound <= length && range.length > 0 {
+            let alpha: CGFloat = i == findCurrentIndex ? 0.55 : 0.22
+            layout.addTemporaryAttribute(.backgroundColor, value: currentTheme.nsAccent.withAlphaComponent(alpha), forCharacterRange: range)
+        }
+    }
+
+    private func clearFindHighlights() {
+        guard let tv = textView, let layout = tv.layoutManager else { return }
+        let length = (tv.string as NSString).length
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+    }
+
+    // MARK: - Events from text view
+
+    func handleTextChange() {
+        guard textView != nil else { return }
+        refreshDerived()
+        docRevision += 1
+        if let merged = currentMerged() {
+            onDocumentChanged?(merged)
+        }
+        textView?.scrollCaretToTypewriter()
+        editorContainer?.relayoutTextHeight()
+        refreshFindAfterEdit()
+        onCursorPause?(currentParagraphText)
+    }
+
+    func handleSelectionChange() {
+        guard textView != nil else { return }
+        refreshDerived()
+        onCursorPause?(currentParagraphText)
+    }
+
+    func updateSelectionAnchor() {
+        guard let tv = textView, let container = editorContainer, let window = tv.window,
+              tv.isEditorActive, tv.selectedRange().length > 0 else {
+            selectionAnchor = nil
+            return
+        }
+        let sel = tv.selectedRange()
+        let mid = sel.location + max(0, sel.length / 2)
+        let screenRect = tv.firstRect(forCharacterRange: NSRange(location: mid, length: 0), actualRange: nil)
+        let windowRect = window.convertFromScreen(screenRect)
+        let containerRect = container.convert(windowRect, from: nil)
+        selectionAnchor = CGPoint(x: containerRect.minX, y: containerRect.minY)
+    }
+
+    private func refreshDerived() {
+        guard let tv = textView, let storage = tv.textStorage else { return }
+        let merged = AttributedCodec.extract(from: storage, sectionIDs: currentSectionIDs, defaultSectionID: defaultSectionID)
+        headings = AttributedCodec.headings(in: storage)
+        wordCount = merged.wordCount
+        let sel = tv.selectedRange()
+        let active = tv.isEditorActive
+        selectionLength = active ? sel.length : 0
+        currentHeadingID = HeadingExtractor.current(in: headings, caretUTF16: sel.location)?.id
+        updateSelectionAnchor()
+    }
+
+    // MARK: - Navigation
+
+    func requestJump(toUTF16 location: Int) {
+        if textView != nil {
+            jump(toUTF16: location)
+        } else {
+            pendingJump = location
+        }
+    }
+
+    func jumpToHeading(_ item: HeadingItem) {
+        requestJump(toUTF16: item.utf16Location)
+    }
+
+    func jump(toUTF16 location: Int) {
+        guard let tv = textView else { return }
+        let length = (tv.string as NSString).length
+        let loc = min(max(0, location), length)
+        tv.setSelectedRange(NSRange(location: loc, length: 0))
+        tv.scrollRangeToVisible(NSRange(location: loc, length: 0))
+        tv.window?.makeFirstResponder(tv)
+        refreshDerived()
+    }
+
+    // MARK: - Citations and suggestions
+
+    @discardableResult
+    func insertCitation(_ note: Note) -> Bool {
+        guard let tv = textView, let storage = tv.textStorage else { return false }
+        let sel = tv.selectedRange()
+        let styleRaw = tv.typingAttributes[.qwParagraphStyle] as? String
+        let style = styleRaw.flatMap { ParagraphStyle(rawValue: $0) } ?? .body
+        let pid = (tv.typingAttributes[.qwParagraphID] as? String) ?? IDGen.new("p")
+        let sid = (tv.typingAttributes[.qwSectionID] as? String) ?? defaultSectionID
+        let attrs = AttributedCodec.citationAttributes(style: style, settings: currentSettings, theme: currentTheme, paragraphID: pid, sectionID: sid, noteID: note.id)
+        let attrString = NSAttributedString(string: note.citationLabel, attributes: attrs)
+        tv.insertText(attrString, replacementRange: sel)
+        tv.window?.makeFirstResponder(tv)
+        // Reset typing attributes so following text is normal body text.
+        if storage.length > 0 {
+            let loc = min(tv.selectedRange().location, storage.length - 1)
+            let currentAttrs = storage.attributes(at: loc, effectiveRange: nil)
+            let paraStyle = AttributedCodec.style(from: currentAttrs)
+            let paraID = (currentAttrs[.qwParagraphID] as? String) ?? IDGen.new("p")
+            let sectionID = (currentAttrs[.qwSectionID] as? String) ?? defaultSectionID
+            tv.typingAttributes = AttributedCodec.typingAttributes(style: paraStyle, sectionID: sectionID, settings: currentSettings, theme: currentTheme, paragraphID: paraID)
+        }
+        return true
+    }
+
+    @discardableResult
+    func applySuggestion(replacement: String, in range: NSRange, expectedRevision: Int, originalText: String, notesByID: [String: Note]) -> Bool {
+        guard let tv = textView, let storage = tv.textStorage else { return false }
+        guard docRevision == expectedRevision else { return false }
+        let ns = tv.string as NSString
+        guard range.location != NSNotFound, range.location >= 0, range.upperBound <= ns.length else { return false }
+        guard ns.substring(with: range) == originalText else { return false }
+        var style: ParagraphStyle = .body
+        var sectionID = defaultSectionID
+        if ns.length > 0 {
+            let attrIndex = min(range.location, ns.length - 1)
+            let attrs = storage.attributes(at: attrIndex, effectiveRange: nil)
+            style = AttributedCodec.style(from: attrs)
+            sectionID = (attrs[.qwSectionID] as? String) ?? sectionID
+        }
+        let trimmed = normalizeGeneratedParagraphs(replacement)
+        guard !trimmed.isEmpty else { return false }
+        let attrString = AttributedCodec.replacementAttributedString(text: trimmed, style: style, sectionID: sectionID, settings: currentSettings, theme: currentTheme, notesByID: notesByID)
+        tv.insertText(attrString, replacementRange: range)
+        tv.window?.makeFirstResponder(tv)
+        if storage.length > 0 {
+            let loc = min(tv.selectedRange().location, storage.length - 1)
+            let attrs = storage.attributes(at: loc, effectiveRange: nil)
+            let ps = AttributedCodec.style(from: attrs)
+            let sid = (attrs[.qwSectionID] as? String) ?? sectionID
+            let pid = (attrs[.qwParagraphID] as? String) ?? IDGen.new("p")
+            let nextStyle: ParagraphStyle = ps == .quote ? .body : (ps.isHeading ? .body : ps)
+            tv.typingAttributes = AttributedCodec.typingAttributes(style: nextStyle, sectionID: sid, settings: currentSettings, theme: currentTheme, paragraphID: pid)
+        }
+        return true
+    }
+
+    /// AI 生成文本常以空行分段（Markdown 风格），而正文编辑器以单个换行分段。
+    /// 这里统一换行符并折叠空行与行首尾空白，避免插入后出现空段落。
+    private func normalizeGeneratedParagraphs(_ text: String) -> String {
+        let unified = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        return unified
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    /// 把 AI 生成的文本（对话回复 / 计划步骤产出）插入到当前光标位置或替换当前选区。
+    /// 生成内容按独立段落插入：若光标位于段落中间，会先另起一段，保持正文结构干净。
+    @discardableResult
+    func insertGeneratedText(_ text: String, range: NSRange? = nil, notesByID: [String: Note]) -> Bool {
+        guard let tv = textView, let storage = tv.textStorage else { return false }
+        let trimmed = normalizeGeneratedParagraphs(text)
+        guard !trimmed.isEmpty else { return false }
+        let ns = tv.string as NSString
+        var target = range ?? tv.selectedRange()
+        if target.location == NSNotFound {
+            target = NSRange(location: ns.length, length: 0)
+        }
+        target.location = min(max(0, target.location), ns.length)
+        target.length = min(max(0, target.length), ns.length - target.location)
+
+        var style: ParagraphStyle = .body
+        var sectionID = defaultSectionID
+        if ns.length > 0 {
+            let probe = target.length > 0 ? target.location : min(target.location, ns.length - 1)
+            let attrs = storage.attributes(at: probe, effectiveRange: nil)
+            style = AttributedCodec.style(from: attrs)
+            if style.isHeading || style.isList || style == .quote { style = .body }
+            sectionID = (attrs[.qwSectionID] as? String) ?? sectionID
+        }
+
+        var insertion = trimmed
+        if target.length == 0 {
+            if target.location > 0, ns.character(at: target.location - 1) != 10 {
+                insertion = "\n" + insertion
+            }
+            if target.location < ns.length, ns.character(at: target.location) != 10 {
+                insertion += "\n"
+            }
+        }
+        let attrString = AttributedCodec.replacementAttributedString(text: insertion, style: style, sectionID: sectionID, settings: currentSettings, theme: currentTheme, notesByID: notesByID)
+        tv.insertText(attrString, replacementRange: target)
+        tv.window?.makeFirstResponder(tv)
+        if storage.length > 0 {
+            let loc = min(tv.selectedRange().location, storage.length - 1)
+            let attrs = storage.attributes(at: loc, effectiveRange: nil)
+            let sid = (attrs[.qwSectionID] as? String) ?? sectionID
+            let pid = (attrs[.qwParagraphID] as? String) ?? IDGen.new("p")
+            tv.typingAttributes = AttributedCodec.typingAttributes(style: .body, sectionID: sid, settings: currentSettings, theme: currentTheme, paragraphID: pid)
+        }
+        return true
+    }
+
+    // MARK: - Images and tables
+
+    private func sectionIDForInsertion() -> String {
+        guard let tv = textView else { return defaultSectionID }
+        let ns = tv.string as NSString
+        if ns.length > 0 {
+            let probe = min(max(0, tv.selectedRange().location), ns.length - 1)
+            if let s = tv.textStorage?.attribute(.qwSectionID, at: probe, effectiveRange: nil) as? String, !s.isEmpty {
+                return s
+            }
+        }
+        if let s = tv.typingAttributes[.qwSectionID] as? String, !s.isEmpty {
+            return s
+        }
+        return defaultSectionID
+    }
+
+    @discardableResult
+    func insertImageFile(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return false }
+        let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
+        return insertImageData(data, ext: ext, naturalSize: image.size)
+    }
+
+    @discardableResult
+    func insertImage(image: NSImage) -> Bool {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return false }
+        let size = image.size.width > 0 && image.size.height > 0 ? image.size : NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+        return insertImageData(png, ext: "png", naturalSize: size)
+    }
+
+    private func insertImageData(_ data: Data, ext: String, naturalSize: NSSize) -> Bool {
+        guard let tv = textView, let dir = assetsDir else { return false }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch { return false }
+        let id = IDGen.new("img")
+        let cleanExt = ext.lowercased().filter { $0.isLetter || $0.isNumber }
+        let filename = "\(id).\(cleanExt.isEmpty ? "png" : cleanExt)"
+        let fileURL = dir.appendingPathComponent(filename)
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch { return false }
+        let pixels = ImageThumbnailCache.pixelInfo(at: fileURL)
+        let pointWidth: Double
+        let pointHeight: Double
+        if let pixels, pixels.dpi > 0 {
+            pointWidth = Double(pixels.width) * 72.0 / Double(pixels.dpi)
+            pointHeight = Double(pixels.height) * 72.0 / Double(pixels.dpi)
+        } else {
+            pointWidth = naturalSize.width
+            pointHeight = naturalSize.height
+        }
+        let maxWidth = Double(tv.textContainer?.size.width ?? tv.columnWidth)
+        let fit = max(0.02, min(1.0, maxWidth / max(1, pointWidth)))
+        var ref = ImageRef(id: id,
+                           filename: filename,
+                           scale: fit,
+                           naturalWidth: pointWidth,
+                           naturalHeight: pointHeight,
+                           pixelWidth: pixels.map { Double($0.width) },
+                           pixelHeight: pixels.map { Double($0.height) })
+        // 若原始宽度大于栏宽，用精确比例贴合栏宽。
+        if pointWidth > maxWidth {
+            ref.scale = max(0.02, maxWidth / pointWidth)
+        }
+        let nsImage = ImageThumbnailCache.shared.image(at: fileURL) ?? NSImage(data: data)
+        let sid = sectionIDForInsertion()
+        let imageString = AttributedCodec.imageAttributedString(ref: ref, image: nsImage, sectionID: sid, settings: currentSettings, theme: currentTheme, alignment: .center)
+        let block = NSMutableAttributedString(attributedString: imageString)
+        var newlineAttrs = AttributedCodec.paragraphAttributes(style: .body, bold: false, italic: false, settings: currentSettings, theme: currentTheme, paragraphID: IDGen.new("p"), sectionID: sid)
+        newlineAttrs[.qwNextSectionID] = sid
+        block.append(NSAttributedString(string: "\n", attributes: newlineAttrs))
+        tv.insertBlock(block, fallbackSectionID: sid)
+        tv.window?.makeFirstResponder(tv)
+        return true
+    }
+
+    @discardableResult
+    func insertTable(rows: Int, columns: Int) -> Bool {
+        guard let tv = textView else { return false }
+        let sid = sectionIDForInsertion()
+        let tableID = IDGen.new("tbl")
+        let block = AttributedCodec.emptyTableBlock(rows: max(1, rows), columns: max(1, columns), tableID: tableID, sectionID: sid, settings: currentSettings, theme: currentTheme)
+        tv.insertBlock(block, fallbackSectionID: sid)
+        tv.window?.makeFirstResponder(tv)
+        return true
+    }
+
+    @discardableResult
+    func editTable(_ command: TableEditCommand) -> Bool {
+        guard let tv = textView else { return false }
+        return tv.editCurrentTable(command)
+    }
+
+    func applyImageAlignment(_ alignment: ParagraphAlignment) {
+        guard let tv = textView else { return }
+        tv.window?.makeFirstResponder(tv)
+        tv.applyImageAlignment(alignment)
+    }
+
+    func applyImageScale(_ command: ImageScaleCommand) {
+        guard let tv = textView else { return }
+        tv.window?.makeFirstResponder(tv)
+        tv.applyImageScale(command)
+    }
+
+    func applyImageScale(imageID: String, scale: Double) {
+        guard let tv = textView else { return }
+        tv.applyImageScale(imageID: imageID, scale: scale)
+    }
+
+    func makeFirstResponder() {
+        textView?.window?.makeFirstResponder(textView)
+    }
+}

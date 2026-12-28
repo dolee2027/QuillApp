@@ -1,0 +1,1181 @@
+// Copyright 2026 Quill contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import SwiftUI
+import AppKit
+import QuietWriteCore
+
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case appearance
+    case language
+    case chat
+    case ollama
+    case embedding
+    case index
+    case library
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appearance: return L("外观与排版")
+        case .language: return L("语言")
+        case .chat: return L("AI 写作模型")
+        case .ollama: return L("Ollama 本地模型")
+        case .embedding: return L("嵌入与检索")
+        case .index: return L("资料索引")
+        case .library: return L("文库位置")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .appearance: return "textformat.size"
+        case .language: return "globe"
+        case .chat: return "sparkles"
+        case .ollama: return "server.rack"
+        case .embedding: return "magnifyingglass.circle"
+        case .index: return "internaldrive"
+        case .library: return "folder"
+        }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedPage: SettingsPage = .appearance
+
+    @State private var editingProfileID: String? = nil
+    @State private var profileName = ""
+    @State private var chatKind: ChatProviderKind = .ollama
+    @State private var chatBaseURL = ""
+    @State private var chatModel = ""
+    @State private var chatKey = ""
+    @State private var chatPresetID = ChatPreset.customID
+    @State private var selectedChatModel = ""
+    @State private var customChatModel = false
+    @State private var testingChat = false
+    @State private var chatTestResult: String?
+    @State private var embedKind: EmbeddingProviderKind = .ollama
+    @State private var embedBaseURL = ""
+    @State private var embedModel = ""
+    @State private var embedKey = ""
+    @State private var customModelName = ""
+    @State private var didLoad = false
+
+    private struct EmbeddingPreset {
+        let name: String
+        let note: String
+    }
+
+    private let embeddingPresets: [EmbeddingPreset] = [
+        .init(name: "bge-m3", note: L("中文与多语言 · 推荐")),
+        .init(name: "nomic-embed-text", note: L("轻量 · 英文为主")),
+        .init(name: "snowflake-arctic-embed2", note: L("多语言")),
+        .init(name: "mxbai-embed-large", note: L("英文 · 体积稍大")),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            settingsSidebar
+                .frame(width: 184)
+            VLine()
+            VStack(spacing: 0) {
+                HStack {
+                    Text(selectedPage.title)
+                        .font(.custom("STSongti-SC-Bold", size: 19))
+                        .foregroundColor(model.theme.text)
+                    Spacer()
+                    IconButton(systemName: "xmark", help: L("关闭设置（Esc）")) {
+                        dismiss()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
+                HLine()
+                ScrollView {
+                    Group {
+                        switch selectedPage {
+                        case .appearance: appearanceSection
+                        case .language: languageSection
+                        case .chat: chatSection
+                        case .ollama: ollamaSection
+                        case .embedding: embeddingSection
+                        case .index: indexSection
+                        case .library: librarySection
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 20)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 780, height: 660)
+        .background(model.theme.windowBackground)
+        .preferredColorScheme(model.theme.colorScheme)
+        .task {
+            loadModelFieldsIfNeeded()
+            if let active = model.settings.activeChatProfile ?? model.settings.chatProfiles.first {
+                loadProfileIntoEditor(active)
+            }
+            if model.ollamaState == .unknown {
+                await model.refreshOllama()
+            }
+        }
+    }
+
+    /// 左侧分类列表：以后新增设置项只需追加一个 SettingsPage。
+    private var settingsSidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L("设置"))
+                .font(.custom("STSongti-SC-Bold", size: 19))
+                .foregroundColor(model.theme.text)
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 14)
+            HLine()
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(SettingsPage.allCases) { page in
+                    Button {
+                        selectedPage = page
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: page.symbolName)
+                                .font(.system(size: 12))
+                                .foregroundColor(selectedPage == page ? model.theme.accent : model.theme.secondaryText)
+                                .frame(width: 16)
+                            Text(page.title)
+                                .font(.system(size: 12.5, weight: selectedPage == page ? .medium : .regular))
+                                .foregroundColor(selectedPage == page ? model.theme.text : model.theme.secondaryText)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(selectedPage == page ? model.theme.selection.opacity(0.65) : Color.clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+            Spacer(minLength: 0)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(model.theme.sidebarBackground)
+    }
+
+    // MARK: - Language
+
+    private var languageSection: some View {
+        SettingsSection(title: L("界面语言"),
+                        subtitle: L("切换后界面立即生效；已有文稿的名称与内容不会改变；英文模式下 AI 回复、导出与新建条目的默认名称也使用英文。")) {
+            HStack(spacing: 10) {
+                ForEach(AppLanguage.allCases) { lang in
+                    let selected = model.settings.language == lang
+                    Button {
+                        var s = model.settings
+                        s.language = lang
+                        model.applySettings(s)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(selected ? model.theme.accent : model.theme.secondaryText)
+                                Text(lang.displayName)
+                                    .font(.system(size: 13, weight: selected ? .medium : .regular))
+                                    .foregroundColor(model.theme.text)
+                                Spacer(minLength: 0)
+                            }
+                            Text(lang == .zh ? L("简体中文字面") : "English interface")
+                                .font(.system(size: 11))
+                                .foregroundColor(model.theme.secondaryText)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? model.theme.selection.opacity(0.6) : model.theme.fieldBackground.opacity(0.5)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? model.theme.accent.opacity(0.55) : model.theme.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Appearance
+
+    private var appearanceSection: some View {
+        SettingsSection(title: L("外观与排版"), subtitle: L("改动即时生效。")) {
+            VStack(alignment: .leading, spacing: 12) {
+                themePicker
+                HStack(spacing: 12) {
+                    Text(L("正文字体"))
+                        .font(.system(size: 12.5))
+                        .foregroundColor(model.theme.text)
+                        .frame(width: 96, alignment: .leading)
+                    Picker("", selection: settingBinding(\.fontName)) {
+                        ForEach(FontLibrary.choices.indices, id: \.self) { index in
+                            Text(FontLibrary.choices[index].title).tag(FontLibrary.choices[index].id)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 220)
+                    Spacer(minLength: 0)
+                }
+                sliderRow(L("字号"), value: settingBinding(\.fontSize), range: 13...24, step: 1, display: "\(Int(model.settings.fontSize)) pt")
+                sliderRow(L("行距"), value: settingBinding(\.lineHeight), range: 1.4...2.2, step: 0.05, display: String(format: "%.2f", model.settings.lineHeight))
+                sliderRow(L("栏宽"), value: settingBinding(\.columnWidth), range: 520...820, step: 20, display: "\(Int(model.settings.columnWidth))")
+                sliderRow(L("背景淡化"), value: settingBinding(\.focusDimLevel), range: 0...0.8, step: 0.05, display: model.settings.focusDimLevel <= 0.01 ? L("关闭") : "\(Int(model.settings.focusDimLevel * 100))%")
+                VStack(alignment: .leading, spacing: 9) {
+                    toggleRow(L("首行缩进"), subtitle: L("中文段落首行缩进两字；关闭后改为段间距。"), isOn: settingBinding(\.firstLineIndent))
+                    toggleRow(L("打字机滚动"), subtitle: L("输入时让光标所在行保持在视口中部偏上。"), isOn: settingBinding(\.typewriterScrolling))
+                    toggleRow(L("当前行高亮"), subtitle: L("在正文中淡淡标出光标所在的一行。"), isOn: settingBinding(\.currentLineHighlight))
+                    toggleRow(L("顶部栏自动隐藏"), subtitle: L("像 Word 一样，鼠标离开窗口顶部时收起系统菜单栏（Quill / 文件 / 编辑 …）、窗口红绿灯按钮与第一排导航栏（项目菜单 / 视图切换 / 主题 / 专注 / AI / 设置），移回屏幕顶部时恢复；文档工具栏始终保留。"), isOn: Binding(
+                        get: { model.settings.autoHideTopBars },
+                        set: { value in
+                            var s = model.settings
+                            s.autoHideTopBars = value
+                            model.applySettings(s)
+                            if !value { model.topBarVisible = true }
+                        }
+                    ))
+                    toggleRow(L("底部调节条"), subtitle: L("显示缩放、栏宽、淡化与当前段亮起等 Scrivener 式快捷调节。"), isOn: settingBinding(\.showStatusBar))
+                    toggleRow(L("协作模式"), subtitle: L("写作时，在右下角悄悄递上与当前段落相关的资料。"), isOn: settingBinding(\.cooperativeMode))
+                    toggleRow(L("检索资料"), subtitle: L("让 AI 从你的资料中查找可引用的材料。关闭后 AI 只依据正文。"), isOn: settingBinding(\.enableRetrieval))
+                    toggleRow(L("附带本小节全文"), subtitle: L("AI 请求时附上当前小节全文（更准，但消耗更多 token）。"), isOn: settingBinding(\.includeSectionInContext))
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    private var themePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("主题"))
+                .font(.system(size: 12.5))
+                .foregroundColor(model.theme.text)
+                .frame(width: 96, alignment: .leading)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
+                ForEach(ThemeName.allCases, id: \.self) { name in
+                    let t = AppTheme.named(name)
+                    let selected = name == model.settings.theme
+                    Button {
+                    var s = model.settings
+                    s.theme = name
+                    model.applySettings(s)
+                } label: {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 5).fill(t.editorBackground)
+                            Rectangle().fill(t.hairline).frame(width: 8)
+                            Text(L("永"))
+                                .font(.custom("STSongti-SC-Regular", size: 13))
+                                .foregroundColor(t.text)
+                        }
+                        .frame(width: 44, height: 30)
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(t.hairline, lineWidth: 1))
+                        Text(name.displayName)
+                            .font(.system(size: 12, weight: selected ? .medium : .regular))
+                            .foregroundColor(selected ? model.theme.text : model.theme.secondaryText)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(selected ? model.theme.selection.opacity(0.65) : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? model.theme.accent : model.theme.hairline, lineWidth: selected ? 1.2 : 1))
+                }
+                .buttonStyle(.plain)
+            }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Chat model
+
+    private var editingProfile: ChatProfile? {
+        guard let id = editingProfileID else { return nil }
+        return model.settings.chatProfiles.first(where: { $0.id == id })
+    }
+
+    private var currentChatPreset: ChatPreset {
+        ChatPreset.builtIn.first { $0.id == chatPresetID } ?? ChatPreset.builtIn.last!
+    }
+
+    private var chatModelChoices: [String] {
+        if chatPresetID == ChatPreset.ollamaID, !model.ollamaModels.isEmpty {
+            return model.ollamaModels.map { $0.name }
+        }
+        return currentChatPreset.models
+    }
+
+    private var chatSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            profilesListSection
+            profileEditorSection
+        }
+    }
+
+    private var profilesListSection: some View {
+        SettingsSection(title: L("写作模型"), subtitle: L("为不同写作任务保存多套模型，在 AI 输入栏底部的模型菜单一键切换。每套模型对应独立保存在本机钥匙串的 API Key。")) {
+            VStack(alignment: .leading, spacing: 6) {
+                if model.settings.chatProfiles.isEmpty {
+                    Text(L("还没有模型配置，点击下方「新增模型」开始。"))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+                ForEach(model.settings.chatProfiles) { profile in
+                    profileRow(profile)
+                }
+                Button {
+                    let id = model.addChatProfile(presetID: ChatPreset.customID, name: "", model: "", activate: false)
+                    if let created = model.settings.chatProfiles.first(where: { $0.id == id }) {
+                        loadProfileIntoEditor(created)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text(L("新增模型"))
+                            .font(.system(size: 12))
+                    }
+                    .foregroundColor(model.theme.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func profileRow(_ profile: ChatProfile) -> some View {
+        let isActive = model.settings.activeChatProfile?.id == profile.id
+        let isEditing = editingProfileID == profile.id
+        let detail = profile.providerName + (profile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? L(" · 尚未选择模型") : " · \(profile.model)")
+        return HStack(spacing: 8) {
+            Button {
+                loadProfileIntoEditor(profile)
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(isActive ? model.theme.accent : Color.clear)
+                        .frame(width: 8, height: 8)
+                        .overlay(Circle().stroke(isActive ? model.theme.accent : model.theme.hairline, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(profile.displayName)
+                                .font(.system(size: 12.5, weight: isEditing ? .medium : .regular))
+                                .foregroundColor(model.theme.text)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if isActive {
+                                Text(L("当前"))
+                                    .font(.system(size: 10))
+                                    .foregroundColor(model.theme.accent)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(model.theme.accent.opacity(0.12)))
+                            }
+                        }
+                        Text(detail)
+                            .font(.system(size: 11))
+                            .foregroundColor(model.theme.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !isActive {
+                SmallActionButton(title: L("设为当前")) {
+                    model.selectChatProfile(id: profile.id)
+                }
+            }
+            SmallActionButton(title: L("复制")) {
+                let id = model.addChatProfile(presetID: profile.presetID,
+                                              name: profile.name.isEmpty ? "" : profile.name + L(" 副本"),
+                                              kind: profile.kind,
+                                              baseURL: profile.baseURL,
+                                              model: profile.model,
+                                              apiKey: nil,
+                                              activate: false)
+                if let copy = model.settings.chatProfiles.first(where: { $0.id == id }) {
+                    loadProfileIntoEditor(copy)
+                }
+            }
+            SmallActionButton(title: L("删除"), disabled: model.settings.chatProfiles.count <= 1) {
+                let wasEditing = editingProfileID == profile.id
+                model.deleteChatProfile(id: profile.id)
+                if wasEditing, let next = model.settings.activeChatProfile ?? model.settings.chatProfiles.first {
+                    loadProfileIntoEditor(next)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 6).fill(isEditing ? model.theme.selection.opacity(0.55) : model.theme.fieldBackground.opacity(0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(isEditing ? model.theme.accent.opacity(0.5) : model.theme.hairline, lineWidth: 1))
+    }
+
+    private var profileEditorSection: some View {
+        SettingsSection(title: editingProfile.map { LF("编辑模型：%@", $0.displayName) } ?? L("编辑模型"),
+                        subtitle: L("选择厂商后已自动填好服务与常用模型，只需粘贴 API Key。Key 仅保存在本机钥匙串。")) {
+            if editingProfile != nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    fieldRow(L("名称")) {
+                        TextField("", text: $profileName, prompt: Text(L("可选 · 例如「精修」「快速问答」")))
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(model.theme.text)
+                            .qwField()
+                    }
+                    fieldRow(L("服务")) {
+                        Picker("", selection: $chatPresetID) {
+                            ForEach(ChatPreset.builtIn) { preset in
+                                Text(preset.name).tag(preset.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 260, alignment: .leading)
+                        .onChange(of: chatPresetID) { _, new in applyChatPreset(new) }
+                    }
+                    if currentChatPreset.needsBaseURL {
+                        fieldRow("Base URL") {
+                            TextField("", text: $chatBaseURL, prompt: Text("https://…/v1"))
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5))
+                                .foregroundColor(model.theme.text)
+                                .qwField()
+                        }
+                    }
+                    fieldRow(L("模型")) {
+                        if customChatModel || chatModelChoices.isEmpty {
+                            HStack(spacing: 6) {
+                                TextField("", text: $chatModel, prompt: Text(L("输入模型名，例如 gpt-4o-mini、qwen-plus")))
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(model.theme.text)
+                                    .qwField()
+                                if !chatModelChoices.isEmpty {
+                                    Button(L("从列表选")) {
+                                        customChatModel = false
+                                        if let first = chatModelChoices.first {
+                                            chatModel = first
+                                            selectedChatModel = first
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(model.theme.accent)
+                                }
+                            }
+                        } else {
+                            Picker("", selection: $selectedChatModel) {
+                                ForEach(chatModelChoices, id: \.self) { name in
+                                    Text(name).tag(name)
+                                }
+                                Text(L("手动输入模型名…")).tag("__manual__")
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(width: 300, alignment: .leading)
+                            .onChange(of: selectedChatModel) { _, new in
+                                if new == "__manual__" {
+                                    customChatModel = true
+                                } else {
+                                    chatModel = new
+                                }
+                            }
+                        }
+                    }
+                    if currentChatPreset.needsKey {
+                        VStack(alignment: .leading, spacing: 5) {
+                            fieldRow("API Key") {
+                                HStack(spacing: 6) {
+                                    SecureField("", text: $chatKey, prompt: Text(chatKey.isEmpty ? L("粘贴服务商提供的 API Key") : L("已填写 · 粘贴新 Key 可替换")))
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(model.theme.text)
+                                        .qwField()
+                                    if isChatKeySaved {
+                                        Button(L("清除")) {
+                                            chatKey = ""
+                                            saveProfileEdits()
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(model.theme.secondaryText)
+                                        .qwTooltip(L("从本机钥匙串删除这套模型的 API Key"))
+                                    }
+                                }
+                            }
+                            keyStatusLabel(saved: isChatKeySaved)
+                        }
+                    } else {
+                        Text(L("Ollama 本地模型无需 API Key，模型名称与本机已安装的模型一致即可。"))
+                            .font(.system(size: 11.5))
+                            .foregroundColor(model.theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 10) {
+                        SmallActionButton(title: testingChat ? L("测试连接中…") : L("测试连接"), disabled: testingChat || chatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                            Task { await testChatConnection() }
+                        }
+                        if let result = chatTestResult {
+                            Text(result)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(result.hasPrefix(L("连接成功")) ? Color(hex: 0x4C8A5C) : Color(hex: 0xB85A48))
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        if !model.modelSettingsMessage.isEmpty {
+                            let failed = model.modelSettingsMessage.contains(L("失败"))
+                            Text(model.modelSettingsMessage)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(failed ? Color(hex: model.theme.isDark ? 0xE39A8B : 0xA65343) : model.theme.secondaryText)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        SmallActionButton(title: L("保存此模型"), prominent: true, disabled: editingProfile == nil) {
+                            saveProfileEdits()
+                        }
+                    }
+                }
+            } else {
+                Text(L("在上方选择一套模型或点击「新增模型」开始编辑。"))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(model.theme.secondaryText)
+            }
+        }
+    }
+
+    private var isChatKeySaved: Bool {
+        !chatKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isEmbedKeySaved: Bool {
+        !embedKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func keyStatusLabel(saved: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: saved ? "checkmark.circle.fill" : "info.circle")
+                .font(.system(size: 10))
+                .foregroundColor(saved ? Color(hex: 0x4C8A5C) : model.theme.secondaryText)
+            Text(saved ? L("已保存 API Key（仅本机钥匙串；修改后点保存生效）") : L("尚未填写 API Key；留空保存将删除已保存的 Key"))
+                .font(.system(size: 11))
+                .foregroundColor(saved ? Color(hex: 0x4C8A5C) : model.theme.secondaryText)
+        }
+        .padding(.leading, 84)
+    }
+
+    private func applyChatPreset(_ id: String) {
+        guard let preset = ChatPreset.builtIn.first(where: { $0.id == id }) else { return }
+        chatKind = preset.kind
+        if !preset.needsBaseURL {
+            chatBaseURL = preset.baseURL
+        }
+        let choices: [String] = id == ChatPreset.ollamaID && !model.ollamaModels.isEmpty ? model.ollamaModels.map { $0.name } : preset.models
+        customChatModel = choices.isEmpty
+        if let first = choices.first {
+            chatModel = first
+            selectedChatModel = first
+        } else {
+            selectedChatModel = "__manual__"
+        }
+        chatTestResult = nil
+    }
+
+    private func loadProfileIntoEditor(_ profile: ChatProfile) {
+        editingProfileID = profile.id
+        profileName = profile.name
+        chatKind = profile.kind
+        let base = profile.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        chatBaseURL = base.isEmpty ? profile.kind.defaultBaseURL : base
+        chatModel = profile.model
+        let preset = ChatPreset.match(kind: profile.kind, baseURL: chatBaseURL)
+        chatPresetID = preset.id
+        let choices: [String] = preset.id == ChatPreset.ollamaID && !model.ollamaModels.isEmpty ? model.ollamaModels.map { $0.name } : preset.models
+        if choices.isEmpty || chatModel.isEmpty {
+            customChatModel = true
+            selectedChatModel = "__manual__"
+        } else if choices.contains(chatModel) {
+            customChatModel = false
+            selectedChatModel = chatModel
+        } else {
+            customChatModel = true
+            selectedChatModel = "__manual__"
+        }
+        chatKey = model.profileKey(profileID: profile.id)
+        chatTestResult = nil
+        model.modelSettingsMessage = ""
+    }
+
+    private func saveProfileEdits() {
+        guard let id = editingProfileID else { return }
+        let trimmedName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ok = model.updateChatProfile(id: id,
+                                         name: trimmedName,
+                                         presetID: chatPresetID,
+                                         kind: chatKind,
+                                         baseURL: chatBaseURL,
+                                         model: chatModel,
+                                         apiKey: chatKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         activate: false)
+        if let updated = model.settings.chatProfiles.first(where: { $0.id == id }) {
+            chatBaseURL = updated.baseURL
+            chatModel = updated.model
+        }
+        model.modelSettingsMessage = ok ? LF("模型「%@」已保存", trimmedName.isEmpty ? (editingProfile?.displayName ?? "") : trimmedName) : L("模型设置已保存，但 API Key 写入本机钥匙串失败，请检查钥匙串访问权限后重试")
+    }
+
+    private func testChatConnection() async {
+        testingChat = true
+        chatTestResult = nil
+        defer { testingChat = false }
+        let trimmedBase = chatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let config = ChatConfig(kind: chatKind,
+                                baseURL: trimmedBase.isEmpty ? chatKind.defaultBaseURL : trimmedBase,
+                                model: chatModel.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let provider = ChatProviderFactory.make(config: config, apiKey: chatKey.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            chatTestResult = L("请先填写模型名称")
+            return
+        }
+        do {
+            var reply = ""
+            for try await chunk in provider.stream(system: L("只回复 OK 两个字母，不要其它内容。"), messages: [ChatMessage(role: .user, content: L("回复 OK"))]) {
+                reply += chunk
+                if reply.count > 60 { break }
+            }
+            let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            chatTestResult = LF("连接成功：%@", text.isEmpty ? "服务已响应" : String(text.prefix(40)))
+        } catch {
+            chatTestResult = LF("连接失败：%@", error.localizedDescription)
+        }
+    }
+
+    // MARK: - Ollama
+
+    private var ollamaSection: some View {
+        SettingsSection(title: L("Ollama 本地模型"), subtitle: L("适合本机离线使用。嵌入模型也可以直接在这里下载。")) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(ollamaDotColor)
+                        .frame(width: 7, height: 7)
+                    Text(ollamaStatusText)
+                        .font(.system(size: 12))
+                        .foregroundColor(model.theme.text)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    SmallActionButton(title: model.ollamaState == .checking ? L("检测中…") : L("重新检测"), disabled: model.ollamaState == .checking) {
+                        Task { await model.refreshOllama() }
+                    }
+                }
+                if model.ollamaState == .available {
+                    if model.ollamaModels.isEmpty {
+                        Text(L("本机还没有安装模型。可以在下面下载嵌入模型，或在终端运行 ollama pull <模型名>。"))
+                            .font(.system(size: 11.5))
+                            .foregroundColor(model.theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(model.ollamaModels) { m in
+                                ollamaModelRow(m)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var ollamaDotColor: Color {
+        switch model.ollamaState {
+        case .available: return Color(hex: 0x5E8C61)
+        case .checking, .unknown: return model.theme.secondaryText.opacity(0.6)
+        case .unavailable: return Color(hex: model.theme.isDark ? 0xE39A8B : 0xA65343)
+        }
+    }
+
+    private var ollamaStatusText: String {
+        switch model.ollamaState {
+        case .unknown: return "尚未检测 Ollama"
+        case .checking: return "正在检测 Ollama…"
+        case .available: return "Ollama 已连接"
+        case .unavailable(let message): return "无法连接 Ollama：\(message)"
+        }
+    }
+
+    private func ollamaModelRow(_ m: OllamaModel) -> some View {
+        HStack(spacing: 8) {
+            Text(m.name)
+                .font(.system(size: 12.5))
+                .foregroundColor(model.theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if !m.sizeText.isEmpty {
+                Text(m.sizeText)
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                    .fixedSize()
+            }
+            Spacer(minLength: 6)
+            SmallActionButton(title: chatModel == m.name && chatKind == .ollama ? L("已设为聊天") : L("设为聊天"), disabled: chatModel == m.name && chatKind == .ollama) {
+                applyOllamaChat(m.name)
+            }
+            SmallActionButton(title: embedModel == m.name && embedKind == .ollama ? L("已设为嵌入") : L("设为嵌入"), disabled: embedModel == m.name && embedKind == .ollama) {
+                applyOllamaEmbedding(m.name)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground.opacity(0.6)))
+    }
+
+    // MARK: - Embedding
+
+    private var pullingDisabled: Bool {
+        model.pullingModel != nil || model.ollamaState != .available
+    }
+
+    private var embeddingSection: some View {
+        SettingsSection(title: L("嵌入模型与 RAG 检索"), subtitle: L("把资料做成可检索的索引，写作时由 AI 在所选段落附近递上材料。")) {
+            VStack(alignment: .leading, spacing: 10) {
+                fieldRow(L("服务")) {
+                    Picker("", selection: $embedKind) {
+                        ForEach(EmbeddingProviderKind.allCases, id: \.self) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 220, alignment: .leading)
+                    .onChange(of: embedKind) { old, new in
+                        if embedBaseURL.isEmpty || embedBaseURL == old.defaultBaseURL {
+                            embedBaseURL = new.defaultBaseURL
+                        }
+                    }
+                }
+                fieldRow("Base URL") {
+                    TextField("", text: $embedBaseURL, prompt: Text(embedKind.defaultBaseURL))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(model.theme.text)
+                        .qwField()
+                }
+                fieldRow(L("模型")) {
+                    TextField("", text: $embedModel, prompt: Text(L("例如 bge-m3（Ollama）或 text-embedding-3-small（OpenAI）")))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(model.theme.text)
+                        .qwField()
+                }
+                if embedKind == .openAICompatible {
+                    VStack(alignment: .leading, spacing: 5) {
+                        fieldRow("API Key") {
+                            HStack(spacing: 6) {
+                                SecureField("", text: $embedKey, prompt: Text(isEmbedKeySaved ? L("已填写 · 粘贴新 Key 可替换") : "sk-…"))
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(model.theme.text)
+                                    .qwField()
+                                if isEmbedKeySaved {
+                                    Button(L("清除")) {
+                                        embedKey = ""
+                                        saveEmbeddingSettings()
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(model.theme.secondaryText)
+                                    .qwTooltip(L("从本机钥匙串删除嵌入 API Key"))
+                                }
+                            }
+                        }
+                        keyStatusLabel(saved: isEmbedKeySaved)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Text(L("下载嵌入模型"))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(model.theme.text)
+                            Text(L("通过 Ollama 下载到本机，下载完点「设为嵌入」并保存。"))
+                                .font(.system(size: 11))
+                                .foregroundColor(model.theme.secondaryText)
+                        }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 262), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
+                            ForEach(embeddingPresets, id: \.name) { preset in
+                                presetCard(preset)
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            TextField("", text: $customModelName, prompt: Text(L("其他模型名称，例如 mxbai-embed-large")))
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5))
+                                .foregroundColor(model.theme.text)
+                                .qwField()
+                            SmallActionButton(title: L("下载"), disabled: pullingDisabled || customModelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                                let name = customModelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                Task { await model.pullOllamaModel(name) }
+                            }
+                        }
+                        if model.pullingModel != nil || !model.pullProgressText.isEmpty {
+                            pullProgressView
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                HStack(spacing: 8) {
+                    if !model.modelSettingsMessage.isEmpty {
+                        let failed = model.modelSettingsMessage.contains(L("失败"))
+                        Text(model.modelSettingsMessage)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(failed ? Color(hex: model.theme.isDark ? 0xE39A8B : 0xA65343) : model.theme.secondaryText)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    SmallActionButton(title: L("保存嵌入设置"), prominent: true) {
+                        saveEmbeddingSettings()
+                    }
+                }
+            }
+        }
+    }
+
+    private func presetCard(_ preset: EmbeddingPreset) -> some View {
+        let installed = model.ollamaModels.contains { $0.name == preset.name || $0.name == preset.name + ":latest" }
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(preset.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                    .lineLimit(1)
+                Text(preset.note)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(model.theme.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if installed {
+                SmallActionButton(title: embedModel == preset.name && embedKind == .ollama ? L("已选为嵌入") : L("设为嵌入"), disabled: embedModel == preset.name && embedKind == .ollama) {
+                    applyOllamaEmbedding(preset.name)
+                }
+            } else {
+                SmallActionButton(title: L("下载"), disabled: pullingDisabled) {
+                    Task { await model.pullOllamaModel(preset.name) }
+                }
+                .help(model.ollamaState == .available ? LF("通过 Ollama 下载 %@", preset.name) : L("需要先启动 Ollama"))
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 7).fill(model.theme.fieldBackground.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(model.theme.hairline, lineWidth: 1))
+    }
+
+    private var pullProgressView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let fraction = model.pullProgressFraction {
+                ProgressView(value: min(max(fraction, 0), 1))
+                    .tint(model.theme.accent)
+            } else if model.pullingModel != nil {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Text(model.pullProgressText)
+                .font(.system(size: 11.5))
+                .foregroundColor(model.theme.secondaryText)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Index
+
+    private var indexSection: some View {
+        SettingsSection(title: L("资料索引"), subtitle: L("索引只是派生数据，可随时重建；正文与资料始终以本地文件为准。")) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let stats = model.indexStats {
+                    HStack(spacing: 8) {
+                        statItem("资料", "\(stats.noteCount)")
+                        statItem(L("文本块"), "\(stats.chunkCount)")
+                        statItem(L("嵌入模型"), stats.embedModel ?? "fts-only")
+                        statItem(L("当前嵌入"), model.embedderSignature)
+                    }
+                }
+                if model.indexModelMismatch {
+                    hintRow(L("当前嵌入模型与索引使用的模型不一致，建议重建索引。"), warning: true)
+                }
+                if model.indexing {
+                    ProgressView(value: model.indexProgress ?? 0)
+                        .tint(model.theme.accent)
+                    Text(model.indexMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(model.theme.secondaryText)
+                } else if !model.indexMessage.isEmpty {
+                    Text(model.indexMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+                if let error = model.lastIndexError {
+                    hintRow(error, warning: true)
+                }
+                HStack(spacing: 4) {
+                    Spacer()
+                    SmallActionButton(title: model.indexing ? L("正在重建…") : L("重建索引"), prominent: true, disabled: model.indexing) {
+                        Task { await model.rebuildIndex() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func statItem(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundColor(model.theme.secondaryText)
+            Text(value)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(model.theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(minWidth: 72, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7).fill(model.theme.fieldBackground.opacity(0.7)))
+    }
+
+    // MARK: - Library
+
+    private var librarySection: some View {
+        SettingsSection(title: L("文库位置"), subtitle: L("项目、资料、索引与设置都保存在这里。")) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(model.libraryRoot.path)
+                    .font(.system(size: 12))
+                    .foregroundColor(model.theme.text)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.theme.hairline, lineWidth: 1))
+                HStack(spacing: 4) {
+                    SmallActionButton(title: L("更改位置…")) {
+                        chooseLibraryRoot()
+                    }
+                    SmallActionButton(title: L("恢复默认位置")) {
+                        let root = LibraryLayout.defaultRoot()
+                        if root != model.libraryRoot {
+                            model.setLibraryRoot(root)
+                        }
+                    }
+                    Spacer()
+                    Text(L("更改后会打开新位置里的第一个项目"))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func settingBinding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+        Binding(
+            get: { model.settings[keyPath: keyPath] },
+            set: { newValue in
+                var s = model.settings
+                s[keyPath: keyPath] = newValue
+                model.applySettings(s)
+            }
+        )
+    }
+
+    private func fieldRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.system(size: 12.5))
+                .foregroundColor(model.theme.text)
+                .frame(width: 72, alignment: .leading)
+            content()
+        }
+    }
+
+    private func sliderRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, display: String) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 12.5))
+                .foregroundColor(model.theme.text)
+                .frame(width: 96, alignment: .leading)
+            Slider(value: value, in: range, step: step)
+                .frame(width: 220)
+                .tint(model.theme.accent)
+            Text(display)
+                .font(.system(size: 11.5))
+                .foregroundColor(model.theme.secondaryText)
+                .frame(width: 60, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func toggleRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(model.theme.text)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundColor(model.theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(model.theme.accent)
+        }
+    }
+
+    private func hintRow(_ text: String, warning: Bool) -> some View {
+        HStack(alignment: .top, spacing: 5) {
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 11))
+                .padding(.top, 1.5)
+            Text(text)
+                .font(.system(size: 11.5))
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundColor(warning ? Color(hex: model.theme.isDark ? 0xE39A8B : 0xA65343) : model.theme.secondaryText)
+    }
+
+    private func loadModelFieldsIfNeeded() {
+        guard !didLoad else { return }
+        didLoad = true
+        let s = model.settings
+        embedKind = s.embedding.kind
+        embedBaseURL = s.embedding.baseURL.isEmpty ? s.embedding.kind.defaultBaseURL : s.embedding.baseURL
+        embedModel = s.embedding.model
+        embedKey = KeychainStore.read(account: KeychainStore.embeddingKeyAccount)
+    }
+
+    private func saveEmbeddingSettings() {
+        let trimmedEmbedBase = embedBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let embedding = EmbeddingConfig(kind: embedKind,
+                                        baseURL: trimmedEmbedBase.isEmpty ? embedKind.defaultBaseURL : trimmedEmbedBase,
+                                        model: embedModel.trimmingCharacters(in: .whitespacesAndNewlines))
+        model.applyModelSettings(chat: model.activeChatConfig,
+                                 chatKey: model.activeChatKey,
+                                 embedding: embedding,
+                                 embeddingKey: embedKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        embedBaseURL = embedding.baseURL
+        embedModel = embedding.model
+    }
+
+    private func applyOllamaChat(_ name: String) {
+        if let existing = model.settings.chatProfiles.first(where: { $0.kind == .ollama && $0.model == name }) {
+            model.selectChatProfile(id: existing.id)
+            loadProfileIntoEditor(existing)
+        } else if let active = model.settings.activeChatProfile, active.kind == .ollama {
+            model.updateChatProfile(id: active.id,
+                                    name: active.name,
+                                    presetID: ChatPreset.ollamaID,
+                                    kind: .ollama,
+                                    baseURL: ChatProviderKind.ollama.defaultBaseURL,
+                                    model: name)
+            if let updated = model.settings.chatProfiles.first(where: { $0.id == active.id }) {
+                loadProfileIntoEditor(updated)
+            }
+            model.modelSettingsMessage = LF("已将 Ollama「%@」设为当前写作模型", name)
+        } else {
+            let id = model.addChatProfile(presetID: ChatPreset.ollamaID, model: name)
+            if let created = model.settings.chatProfiles.first(where: { $0.id == id }) {
+                loadProfileIntoEditor(created)
+            }
+            model.modelSettingsMessage = LF("已将 Ollama「%@」设为当前写作模型", name)
+        }
+    }
+
+    private func applyOllamaEmbedding(_ name: String) {
+        embedKind = .ollama
+        embedBaseURL = EmbeddingProviderKind.ollama.defaultBaseURL
+        embedModel = name
+        saveEmbeddingSettings()
+    }
+
+    private func chooseLibraryRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = L("选择")
+        panel.message = L("选择一个文件夹作为 Quill 文库的位置")
+        panel.directoryURL = model.libraryRoot.deletingLastPathComponent()
+        if panel.runModal() == .OK, let url = panel.url {
+            model.setLibraryRoot(url)
+        }
+    }
+}
+
+struct SettingsSection<Content: View>: View {
+    @EnvironmentObject var model: AppModel
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(model.theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(model.theme.editorBackground))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(model.theme.hairline, lineWidth: 1))
+    }
+}
