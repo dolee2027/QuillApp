@@ -17,7 +17,7 @@ import Foundation
 /// Quill 数据格式版本。
 ///
 /// `work.json`（工程包）、`project.json`（写作项目）与正文 `*.qwdoc.json` 都记录 `schemaVersion`。
-/// 1.0 之前格式仍会演进，因此约定：
+/// 工程包格式已基本稳定，但仍按 `schemaVersion` 显式演进，因此约定：
 /// - 写入方总是写入当前版本；
 /// - 打开方遇到**比自身更新**的版本时拒绝读写，避免旧版 Quill 把新格式写坏；
 /// - 遇到更旧的版本时走迁移路径升级（旧版文库见 `LibraryMigrator`）。
