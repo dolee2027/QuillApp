@@ -137,7 +137,7 @@ public enum HelpProject {
             ])),
             HelpSection(id: "help_ai", title: L("AI 写作副驾驶"), doc: doc([
                 para(.h1, L("AI 写作副驾驶")),
-                para(.body, L("右侧 AI 栏底部是一个完整的写作输入区：自动附带当前选区、段落与小节作为上下文，可通过 + 菜单或 @ 提及添加资料、大纲、文本文件或图片；输入 / 可调用续写、改进、精简、扩写、查出处等命令。")),
+                para(.body, L("右侧 AI 栏底部是一个完整的写作输入区：自动附带当前选区、段落与小节作为上下文；点 + 打开菜单，可在「@ 添加上下文」里添加当前选区、当前小节、文件或图片与剪贴板内容，在「技能」里搜索并使用技能（如「整理读书摘录」：修正错字、接上断句、清理多余符号并按条目排版，只整理不续写），也可新建或导入外部技能；输入 @ 可提及资料与大纲，输入 / 可调用续写、改进、精简、扩写、查出处等命令。")),
                 para(.body, L("底部可切换「标准 / 计划 / 仅回答」模式与已配置的模型，也可点击麦克风进行语音输入。标准模式会参考当前选区与段落；仅回答模式只做问答与核对，不自动附带选区、也不提示插入正文；计划模式会先生成可勾选的步骤，由你确认后逐步执行。AI 不会自动改动正文，所有插入与替换都可 ⌘Z 撤销。")),
                 para(.quote, L("设置 →「语言」可切换简体中文与 English，界面与 AI 回复会同步切换。")),
             ])),
@@ -167,11 +167,10 @@ public enum HelpProject {
             para(.body, L("「注意力是写作的货币」——这条资料用于演示正文中的引用锚点如何跳回资料原文。")),
         ])
         return [
-            Note(id: "note_help_about", kind: .daily, project: researchProjectID, folder: "",
-                 title: L("关于这份帮助"), excerpt: L("关于这份帮助工程与资料区的说明。"), doc: aboutDoc),
-            Note(id: citeNoteID, kind: .reading, project: researchProjectID, folder: L("读书笔记"),
-                 book: L("深度工作"), author: "Cal Newport", page: "12",
-                 excerpt: L("注意力是写作的货币。"), doc: citeDoc),
+            Note(id: "note_help_about", title: L("关于这份帮助"), project: researchProjectID, folder: "",
+                 body: L("关于这份帮助工程与资料区的说明。"), doc: aboutDoc),
+            Note(id: citeNoteID, title: L("深度工作"), project: researchProjectID, folder: L("读书笔记"),
+                 body: L("注意力是写作的货币。"), doc: citeDoc),
         ]
     }
 }

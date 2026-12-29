@@ -20,10 +20,11 @@ import QuietWriteCore
 final class QWImageAttachment: NSTextAttachment {
     let ref: ImageRef
 
-    init(ref: ImageRef, image: NSImage?) {
+    init(ref: ImageRef, image: NSImage?, displaySize: NSSize? = nil) {
         self.ref = ref
         super.init(data: nil, ofType: nil)
-        let cell = QWImageAttachmentCell(image: image, displaySize: NSSize(width: ref.displayWidth, height: ref.displayHeight), ref: ref)
+        let size = displaySize ?? NSSize(width: ref.displayWidth, height: ref.displayHeight)
+        let cell = QWImageAttachmentCell(image: image, displaySize: size, ref: ref)
         self.attachmentCell = cell
         // 不能设置 self.image：NSTextAttachment.image 的 setter 会清空 attachmentCell，
         // 让系统改用 NSImageCell 的原始尺寸绘制，导致所有缩放都失效。

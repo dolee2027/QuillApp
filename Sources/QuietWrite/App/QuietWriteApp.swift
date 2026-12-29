@@ -77,6 +77,10 @@ struct QuietWriteCommands: Commands {
             Button(L("打开工程…")) {
                 model.openWorkFromPanel()
             }
+            Button(L("导入资料库…")) {
+                model.importResearchSheetVisible = true
+            }
+            .disabled(model.currentWork == nil)
             Button(L("关闭工程")) {
                 model.closeWork()
             }
@@ -244,7 +248,7 @@ struct QuietWriteCommands: Commands {
             Button(L("把选区加入 AI 对话框")) {
                 model.addSelectionToAIComposer()
             }
-            .keyboardShortcut("u", modifiers: [.control])
+            .keyboardShortcut("u", modifiers: [.command])
             .disabled(model.currentWork == nil)
             Button(L("新对话（写作助手）")) {
                 model.revealAIPanel()

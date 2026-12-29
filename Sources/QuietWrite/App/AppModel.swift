@@ -54,6 +54,9 @@ final class AppModel: ObservableObject {
     @Published var newWorkSheetVisible = false {
         didSet { if newWorkSheetVisible { topBarVisible = true } }
     }
+    @Published var importResearchSheetVisible = false {
+        didSet { if importResearchSheetVisible { topBarVisible = true } }
+    }
     @Published var projects: [ProjectInfo] = []
     @Published var currentProject: ProjectInfo? = nil
     @Published var showWelcome: Bool = false
@@ -190,6 +193,8 @@ final class AppModel: ObservableObject {
     @Published var showMaterialsExpanded = false
     @Published var composerText = ""
     @Published var composerContext: [AIContextItem] = []
+    @Published var activeSkillID: String? = nil
+    @Published var requestedSettingsPage: SettingsPage? = nil
     @Published var suppressAutoContextForNextSend = false
     @Published var aiNotice: String? = nil
     @Published var archivedConversations: [AIConversation] = []
@@ -668,13 +673,15 @@ final class AppModel: ObservableObject {
         snapshotTakenThisSession = false
     }
 
-    /// 新建工程（文库内 `<工程名>.qwproj`），可从其他工程复制资料项目；建好后自动打开并带一个初始写作项目。
+    /// 新建工程（文库内 `<工程名>.qwproj`）；可从另一个工程复制它的唯一资料库。建好后自动打开并带一个初始写作项目。
     @discardableResult
-    func createWork(name: String, copyResearchFrom sourceWorkIDs: [String] = []) -> WorkInfo? {
+    func createWork(name: String, copyResearchFrom sourceWorkID: String? = nil) -> WorkInfo? {
         flushAllNow()
-        let sources = sourceWorkIDs.compactMap { id in works.first(where: { $0.id == id })?.packageURL }
+        let source = sourceWorkID.flatMap { id in works.first(where: { $0.id == id })?.packageURL }
         do {
-            let info = try WorkStore.create(in: libraryRoot, name: name, copyResearchFrom: sources)
+            let info = try WorkStore.create(in: libraryRoot,
+                                            name: name,
+                                            copyResearchFrom: source)
             refreshWorks()
             openWork(info, announce: false)
             guard currentWork?.id == info.id else { return nil }
@@ -687,6 +694,36 @@ final class AppModel: ObservableObject {
         } catch {
             statusText = LF("新建工程失败：%@", error.localizedDescription)
             return nil
+        }
+    }
+
+    /// 可作为资料来源的工程：除当前工程以外的所有工程。
+    var importSourceWorks: [WorkInfo] {
+        works.filter { $0.id != currentWork?.id }
+    }
+
+    /// 把来源工程的唯一资料库复制进当前工程（仅当前工程资料库为空时）：原样复制 id 与内容，复制后两边独立演化。
+    @discardableResult
+    func importResearchLibrary(from sourceWorkID: String) -> Bool {
+        guard let current = currentWork, let targetURL = current.packageURL else {
+            statusText = L("请先打开一个工程")
+            return false
+        }
+        guard let source = works.first(where: { $0.id == sourceWorkID }), let sourceURL = source.packageURL else {
+            statusText = L("请选择一个来源工程")
+            return false
+        }
+        do {
+            let report = try WorkStore.importResearchLibrary(from: sourceURL,
+                                                             into: LibraryLayout(workPackage: targetURL))
+            currentResearchID = ""
+            refreshNotesFromDisk()
+            statusText = LF("已导入资料库「%@」", report.libraryName)
+            Task { await rebuildIndex() }
+            return true
+        } catch {
+            statusText = LF("导入资料库失败：%@", error.localizedDescription)
+            return false
         }
     }
 
@@ -1223,8 +1260,7 @@ final class AppModel: ObservableObject {
     var citationLabelMap: [String: String] {
         var map: [String: String] = [:]
         for note in notes {
-            let page = note.page.trimmingCharacters(in: .whitespacesAndNewlines)
-            map[note.id] = "《\(note.displayTitle)》\(page.isEmpty ? "" : " p.\(page)")"
+            map[note.id] = "《\(note.displayTitle)》"
         }
         return map
     }
@@ -1557,7 +1593,7 @@ final class AppModel: ObservableObject {
         activeEditor.requestJump(toUTF16: item.utf16Location)
     }
 
-    // MARK: - 资料区（资料项目、文件夹与三类资料）
+    // MARK: - 资料区（唯一资料库、文件夹与三类资料）
 
     private static func resolveResearchID(preferred: String?, projects: [ResearchProjectInfo]) -> String {
         if let preferred, projects.contains(where: { $0.id == preferred }) { return preferred }
@@ -1573,7 +1609,7 @@ final class AppModel: ObservableObject {
     }
 
     func researchProjectName(_ id: String) -> String {
-        researchProjects.first(where: { $0.id == id })?.name ?? L("资料项目")
+        researchProjects.first(where: { $0.id == id })?.name ?? currentResearchName
     }
 
     private func persistResearchSelection() {
@@ -1612,76 +1648,13 @@ final class AppModel: ObservableObject {
         scheduleProjectionSync()
     }
 
-    func selectResearchProject(_ id: String) {
-        guard id != currentResearchID, researchProjects.contains(where: { $0.id == id }) else { return }
-        flushNoteDraftIfNeeded()
-        currentResearchID = id
-        currentResearchFolder = ""
-        reloadResearchFolders()
-        persistResearchSelection()
-        if case .note(let openID) = workspace, let open = notes.first(where: { $0.id == openID }), open.project != id {
-            noteDraft = nil
-            selectedNoteID = nil
-            returnToWriting()
-        }
-    }
-
-    func createResearchProject(name: String) {
-        guard currentWork != nil else {
-            statusText = L("请先打开或新建一个工程")
-            return
-        }
-        flushNoteDraftIfNeeded()
+    /// 重命名唯一的资料库。
+    func renameResearchLibrary(name: String) {
         do {
-            let info = try researchStore.createProject(name: name)
-            researchProjects = try researchStore.loadProjects()
-            currentResearchID = info.id
-            currentResearchFolder = ""
-            reloadResearchFolders()
-            persistResearchSelection()
-            selectSidebarTab(.research, refresh: false)
-        } catch {
-            statusText = LF("新建资料项目失败：%@", error.localizedDescription)
-        }
-    }
-
-    func renameResearchProject(id: String, name: String) {
-        do {
-            try researchStore.renameProject(id: id, name: name)
+            try researchStore.renameProject(id: currentResearchID, name: name)
             researchProjects = try researchStore.loadProjects()
         } catch {
             statusText = LF("重命名失败：%@", error.localizedDescription)
-        }
-    }
-
-    func deleteResearchProject(id: String) {
-        guard researchProjects.count > 1, let target = researchProjects.first(where: { $0.id == id }) else { return }
-        flushNoteDraftIfNeeded()
-        let removedNotes = notes.filter { $0.project == id }
-        do {
-            try researchStore.moveProjectToTrash(id: id, name: target.name)
-            for removed in removedNotes {
-                try? indexService?.deleteNote(id: removed.id)
-            }
-            notes.removeAll { $0.project == id }
-            researchProjects.removeAll { $0.id == id }
-            if currentResearchID == id {
-                currentResearchID = researchProjects.first?.id ?? ""
-                currentResearchFolder = ""
-                reloadResearchFolders()
-                persistResearchSelection()
-            }
-            refreshTrash()
-            if case .note(let openID) = workspace, removedNotes.contains(where: { $0.id == openID }) {
-                noteDraft = nil
-                selectedNoteID = nil
-                noteDraftDirty = false
-                returnToWriting()
-            }
-            refreshIndexStats()
-            statusText = LF("已将资料项目「%@」移到资料回收站", target.name)
-        } catch {
-            statusText = LF("删除资料项目失败：%@", error.localizedDescription)
         }
     }
 
@@ -1701,10 +1674,9 @@ final class AppModel: ObservableObject {
             currentResearchID = Self.resolveResearchID(preferred: currentResearchID, projects: researchProjects)
         }
         guard !currentResearchID.isEmpty else { return }
-        let folder = inFolder ?? currentResearchFolder
+        let folder = inFolder ?? (currentResearchFolder.isEmpty ? kind.displayName : currentResearchFolder)
         let doc = presetExcerpt.isEmpty ? RichDoc() : RichDoc.fromPlainText(presetExcerpt)
-        var note = Note(kind: kind, project: currentResearchID, folder: folder, doc: doc)
-        note.excerpt = doc.plainText
+        let note = Note(project: currentResearchID, folder: folder, doc: doc)
         do {
             _ = try researchStore.saveRichDoc(doc, id: note.id, project: note.project, folder: note.folder)
             let saved = try researchStore.save(note)
@@ -1808,10 +1780,6 @@ final class AppModel: ObservableObject {
         let needsDocMigration = existingDoc == nil && docLoadIssues.isEmpty
         let doc = existingDoc ?? RichDoc.fromPlainText(note.bodyText)
         note.doc = doc
-        if needsDocMigration {
-            note.excerpt = doc.plainText
-            note.annotation = ""
-        }
         if !note.project.isEmpty, researchProjects.contains(where: { $0.id == note.project }), currentResearchID != note.project {
             currentResearchID = note.project
             reloadResearchFolders()
@@ -1825,7 +1793,8 @@ final class AppModel: ObservableObject {
         noteDraftDirty = needsDocMigration
         noteSaveTask?.cancel()
 
-        let assets = layout.researchAssetsDir(note.project)
+        let projectID = researchProjects.contains(where: { $0.id == note.project }) ? note.project : currentResearchID
+        let assets = layout.researchAssetsDir(projectID)
         try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
         noteEditor.assetsDir = assets
         noteEditor.present(merged: Scrivenings.merge([(note.id, doc)]), sectionIDs: [note.id], settings: settings, theme: theme)
@@ -1839,8 +1808,6 @@ final class AppModel: ObservableObject {
         guard isNoteWorkspace, var draft = noteDraft else { return }
         let doc = RichDoc(paragraphs: merged.paragraphs.map { $0.paragraph })
         draft.doc = doc
-        draft.excerpt = doc.plainText
-        draft.annotation = ""
         noteDraft = draft
         noteDraftDirty = true
         statusText = L("正在保存…")
@@ -1873,16 +1840,13 @@ final class AppModel: ObservableObject {
         if isNoteWorkspace, let merged = noteEditor.currentMerged(), !merged.paragraphs.isEmpty {
             let doc = RichDoc(paragraphs: merged.paragraphs.map { $0.paragraph })
             draft.doc = doc
-            draft.excerpt = doc.plainText
-            draft.annotation = ""
             // 新资料若还没命名，取正文第一行作为侧栏标题与引用标签。
-            if draft.title.trimmedForNote.isEmpty && draft.book.trimmedForNote.isEmpty {
+            if draft.title.trimmedForNote.isEmpty {
                 let firstLine = doc.plainText.components(separatedBy: "\n")
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .first { !$0.isEmpty } ?? ""
                 if !firstLine.isEmpty {
-                    let title = String(firstLine.prefix(80))
-                    if draft.kind == .reading { draft.book = title } else { draft.title = title }
+                    draft.title = String(firstLine.prefix(80))
                 }
             }
             noteDraft = draft
@@ -1922,7 +1886,7 @@ final class AppModel: ObservableObject {
         guard !trimmed.isEmpty else { return }
         if noteDraft?.id == id { flushNoteDraftIfNeeded() }
         guard var note = notes.first(where: { $0.id == id }) else { return }
-        if note.kind == .reading { note.book = trimmed } else { note.title = trimmed }
+        note.title = trimmed
         do {
             let saved = try researchStore.save(note)
             if let idx = notes.firstIndex(where: { $0.id == id }) { notes[idx] = saved }
@@ -2126,38 +2090,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func moveNote(noteID: String, to projectID: String) {
-        guard researchProjects.contains(where: { $0.id == projectID }) else { return }
-        if noteDraft?.id == noteID {
-            flushNoteDraftIfNeeded()
-        }
-        guard var note = notes.first(where: { $0.id == noteID }) else { return }
-        guard note.project != projectID else { return }
-        note.project = projectID
-        note.folder = ""
-        do {
-            var saved = try researchStore.save(note)
-            if let doc = note.doc {
-                try researchStore.saveRichDoc(doc, id: saved.id, project: projectID, folder: "")
-                saved.doc = doc
-            }
-            if let idx = notes.firstIndex(where: { $0.id == noteID }) {
-                notes[idx] = saved
-            }
-            if noteDraft?.id == noteID {
-                noteDraft = saved
-                currentResearchID = projectID
-                currentResearchFolder = ""
-                reloadResearchFolders()
-                persistResearchSelection()
-                noteEditor.assetsDir = layout.researchAssetsDir(projectID)
-            }
-            statusText = LF("已移到「%@」", researchProjectName(projectID))
-        } catch {
-            statusText = LF("移动失败：%@", error.localizedDescription)
-        }
-    }
-
     func moveNoteToFolder(noteID: String, folder: String) {
         if noteDraft?.id == noteID {
             flushNoteDraftIfNeeded()
@@ -2257,7 +2189,7 @@ final class AppModel: ObservableObject {
         alert.messageText = L("导入为…")
         alert.informativeText = LF("文件：%@", url.lastPathComponent)
         alert.addButton(withTitle: currentProject.map { LF("新小节（%@）", $0.name) } ?? L("新小节（请先新建项目）"))
-        alert.addButton(withTitle: researchProjects.isEmpty ? L("新资料（请先新建资料项目）") : LF("新资料（%@）", currentResearchName))
+        alert.addButton(withTitle: LF("新资料（%@）", currentResearchName))
         alert.addButton(withTitle: L("取消"))
         if currentProject == nil { alert.buttons[0].isEnabled = false }
         if researchProjects.isEmpty { alert.buttons[1].isEnabled = false }
@@ -2307,12 +2239,11 @@ final class AppModel: ObservableObject {
             currentResearchID = Self.resolveResearchID(preferred: currentResearchID, projects: researchProjects)
         }
         guard !currentResearchID.isEmpty else {
-            setStatus(L("导入失败：还没有资料项目"), error: true)
+            setStatus(L("导入失败：还没有资料库"), error: true)
             return
         }
         let title = result.title.isEmpty ? L("导入的文档") : result.title
-        var note = Note(kind: .reading, project: currentResearchID, folder: currentResearchFolder, book: title, doc: result.doc)
-        note.excerpt = result.doc.plainText
+        let note = Note(title: title, project: currentResearchID, folder: currentResearchFolder, doc: result.doc)
         do {
             _ = try researchStore.saveRichDoc(result.doc, id: note.id, project: note.project, folder: note.folder)
             let saved = try researchStore.save(note)
@@ -2595,8 +2526,8 @@ final class AppModel: ObservableObject {
     func sendChat(_ text: String) {
         if voiceInput.isBusy { voiceInput.cancel() }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let mode = settings.aiMode
+        let skill = activeSkill
+        guard !trimmed.isEmpty || skill != nil else { return }
         let items = composerContext
         let excludeAuto = suppressAutoContextForNextSend
         aiNotice = nil
@@ -2607,12 +2538,24 @@ final class AppModel: ObservableObject {
         }
         composerContext = []
         suppressAutoContextForNextSend = false
+        activeSkillID = nil
+        if let skill {
+            let requestText = trimmed.isEmpty ? skill.displayName : trimmed
+            startAIRequest(action: .skill,
+                           userText: requestText,
+                           explicitTargetRange: nil,
+                           attachments: items,
+                           mode: .standard,
+                           includeAutoContext: true,
+                           skill: skill)
+            return
+        }
         startAIRequest(action: .chat,
                        userText: trimmed,
                        explicitTargetRange: nil,
                        attachments: items,
-                       mode: mode,
-                       includeAutoContext: !excludeAuto && mode != .answerOnly)
+                       mode: settings.aiMode,
+                       includeAutoContext: !excludeAuto && settings.aiMode != .answerOnly)
     }
 
     func runSelectionAction(_ action: AIAction) {
@@ -2638,12 +2581,18 @@ final class AppModel: ObservableObject {
             return
         }
         let isContinue = suggestion.action == .continueWriting
+        let skill: AISkill? = suggestion.action == .skill ? skill(withID: suggestion.skillID) : nil
+        if suggestion.action == .skill, skill == nil {
+            messages[idx].errorText = L("这个技能已被删除，无法重新生成。")
+            return
+        }
         startAIRequest(action: suggestion.action,
-                       userText: suggestion.action.title,
+                       userText: suggestion.action == .skill ? (skill?.displayName ?? suggestion.action.title) : suggestion.action.title,
                        explicitTargetRange: isContinue ? NSRange(location: suggestion.rangeLocation, length: 0) : range,
                        attachments: composerContext,
                        mode: .standard,
-                       includeAutoContext: true)
+                       includeAutoContext: true,
+                       skill: skill)
     }
 
     private func paragraphIndex(forUTF16 location: Int, in merged: MergedDoc) -> Int {
@@ -2782,9 +2731,14 @@ final class AppModel: ObservableObject {
                                 explicitTargetRange: NSRange?,
                                 attachments: [AIContextItem],
                                 mode: AIInteractionMode,
-                                includeAutoContext: Bool) {
+                                includeAutoContext: Bool,
+                                skill: AISkill? = nil) {
         guard !isStreamingAI else { return }
         withAnimation(.easeOut(duration: 0.2)) { aiPanelVisible = true }
+        if action == .skill, skill == nil {
+            messages.append(AIMessage(role: .assistant, text: "", errorText: L("找不到这个技能，请重新选择技能。")))
+            return
+        }
         let editorReady = activeEditor.textView != nil
         let rawRange = explicitTargetRange ?? activeEditor.contextTargetRange()
         let applyRange: NSRange
@@ -2843,7 +2797,13 @@ final class AppModel: ObservableObject {
 
         let resolvedAttachments = resolveAttachments(attachments)
         let images = resolveImages(attachments)
-        let summaries = contextSummaries(for: attachments)
+        var summaries = contextSummaries(for: attachments)
+        if action == .skill, let skill {
+            summaries.insert(AIContextChipSummary(kind: L("技能"),
+                                                  title: skill.displayName,
+                                                  symbolName: skill.symbolName,
+                                                  truncated: false), at: 0)
+        }
         updateConversationTitleIfNeeded(for: userText)
 
         var userMessage = AIMessage(role: .user, text: userText)
@@ -2866,6 +2826,9 @@ final class AppModel: ObservableObject {
             if isPlan {
                 system = PromptTemplates.planSystemPrompt()
                 prompt = PromptTemplates.planUserPrompt(contextMarkdown: built.contextMarkdown, userRequest: userText)
+            } else if action == .skill, let skill {
+                system = PromptTemplates.skillSystemPrompt(skill)
+                prompt = PromptTemplates.skillUserPrompt(skill: skill, contextMarkdown: built.contextMarkdown, userRequest: userText)
             } else if isAnswerOnly {
                 system = PromptTemplates.answerOnlySystemPrompt()
                 prompt = PromptTemplates.answerOnlyUserPrompt(contextMarkdown: built.contextMarkdown, userRequest: userText)
@@ -2903,7 +2866,8 @@ final class AppModel: ObservableObject {
                                         applyRange: applyRange,
                                         revisionAtRequest: revisionAtRequest,
                                         sectionIDsAtRequest: sectionIDsAtRequest,
-                                        captured: captured)
+                                        captured: captured,
+                                        skill: skill)
             } catch is CancellationError {
                 self.isStreamingAI = false
                 return
@@ -2929,7 +2893,8 @@ final class AppModel: ObservableObject {
                                     applyRange: NSRange,
                                     revisionAtRequest: Int,
                                     sectionIDsAtRequest: [String],
-                                    captured: AICapturedTarget?) {
+                                    captured: AICapturedTarget?,
+                                    skill: AISkill? = nil) {
         guard let idx = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[idx].isStreaming = false
         if isPlan {
@@ -2943,6 +2908,27 @@ final class AppModel: ObservableObject {
                 messages[idx].text = accumulated
                 messages[idx].errorText = L("模型没有按计划格式返回，已按普通回复显示。")
             }
+            return
+        }
+        if action == .skill {
+            let replacement = sanitizeAIOutput(accumulated).trimmingCharacters(in: .whitespacesAndNewlines)
+            if replacement.isEmpty {
+                messages[idx].text = accumulated
+                messages[idx].errorText = L("模型返回的内容为空。")
+                return
+            }
+            messages[idx].suggestion = Suggestion(action: .skill,
+                                                  originalText: targetText,
+                                                  replacement: replacement,
+                                                  usedNoteIDs: [],
+                                                  explanation: "",
+                                                  rangeLocation: applyRange.location,
+                                                  rangeLength: applyRange.length,
+                                                  revision: revisionAtRequest,
+                                                  sectionIDs: sectionIDsAtRequest,
+                                                  titleOverride: skill?.displayName ?? L("技能"),
+                                                  skillID: skill?.id)
+            messages[idx].text = ""
             return
         }
         if action.isRewrite {
@@ -3066,6 +3052,13 @@ final class AppModel: ObservableObject {
         if aiPanelVisible, ollamaState == .unknown {
             Task { await refreshOllama() }
         }
+    }
+
+    /// 打开设置，可指定初始分类（例如从 AI 栏技能菜单跳到「AI 技能」）。
+    func openSettings(page: SettingsPage? = nil) {
+        requestedSettingsPage = page
+        topBarVisible = true
+        settingsVisible = true
     }
 
     func toggleFocus() {
@@ -3205,54 +3198,48 @@ final class AppModel: ObservableObject {
 
     // MARK: - Sample project
 
+    /// 示例资料写入当前工程唯一的资料库，不再创建独立的「写作示例资料」项目。
     private func ensureSampleNotes() {
-        guard let sampleProject = try? researchStore.createProject(name: L("写作示例资料"), id: "res_sample") else { return }
-        let pid = sampleProject.id
+        guard let library = try? researchStore.loadLibrary() else { return }
+        let pid = library.id
+        func readingSample(id: String, title: String, excerpt: String, annotation: String) -> Note {
+            Note(id: id, title: L(title), project: pid, folder: "读书笔记",
+                 body: annotation.isEmpty ? L(excerpt) : L(excerpt) + "\n\n" + L(annotation))
+        }
         let samples: [Note] = [
-            Note(id: "note_sample_1", kind: .reading, project: pid, folder: "读书笔记",
-                 book: L("深度工作"), author: "Cal Newport", page: "87",
-                 excerpt: L("深度工作是一种在无干扰状态下进行专注职业活动的能力，这种能力正变得越来越稀缺，同时也越来越有价值。"),
-                 annotation: L("注意力是当下最稀缺的生产资料。")),
-            Note(id: "note_sample_2", kind: .reading, project: pid, folder: "读书笔记",
-                 book: L("思考，快与慢"), author: "Daniel Kahneman", page: "24",
-                 excerpt: L("系统一快速、自动地运行，系统二则缓慢、费力，需要集中注意力。"),
-                 annotation: L("写作时需要主动调动系统二，避免被直觉牵着走。")),
-            Note(id: "note_sample_3", kind: .reading, project: pid, folder: "读书笔记",
-                 book: L("娱乐至死"), author: "Neil Postman", page: "42",
-                 excerpt: L("媒介的形式会塑造我们思考的方式，而不只是承载内容。"),
-                 annotation: L("长文的结构本身也在塑造读者的注意力。")),
-            Note(id: "note_sample_4", kind: .reading, project: pid, folder: "读书笔记",
-                 book: L("写作这回事"), author: "Stephen King", page: "155",
-                 excerpt: L("写作是心灵感应，作者把画面清晰地传递给读者。"),
-                 annotation: L("具体的细节比抽象的概括更有力量。")),
-            Note(id: "note_sample_5", kind: .reading, project: pid, folder: "读书笔记",
-                 book: L("金字塔原理"), author: "Barbara Minto", page: "18",
-                 excerpt: L("结论先行，以上统下，归类分组，逻辑递进。"),
-                 annotation: L("非虚构写作的段落也可以遵循这个顺序。")),
-            Note(id: "note_sample_6", kind: .reading, project: pid, folder: "读书笔记",
-                 book: L("文心"), author: L("夏丏尊、叶圣陶"), page: "36",
-                 excerpt: L("写作是把思想用文字表达出来，须先有清晰的思考，才有清楚的文字。"),
-                 annotation: L("想清楚再写，比边写边想更省力。")),
-            Note(id: "note_sample_clip", kind: .clip, project: pid, folder: "收录",
-                 title: L("注意力经济：为什么注意力成了最稀缺的资源"),
-                 source: L("「晚点 LatePost」"),
-                 excerpt: L("当平台把用户的停留时长当作商品来交易，专注就从一个个人选择问题，变成了一场不对称的争夺。"),
-                 annotation: L("可以放在第一章开头，用来说明注意力如何被一步步商品化。")),
-            Note(id: "note_sample_daily", kind: .daily, project: pid, folder: "日常笔记",
-                 title: L("读《深度工作》时的三个疑问"),
-                 excerpt: L("第一，深度工作时间一定要靠整块时间吗？第二，碎片时间能不能用来做收集和整理，而不是写作？第三，如何衡量一天的深度工作是否达标？"),
-                 annotation: ""),
+            readingSample(id: "note_sample_1", title: "深度工作",
+                          excerpt: "深度工作是一种在无干扰状态下进行专注职业活动的能力，这种能力正变得越来越稀缺，同时也越来越有价值。",
+                          annotation: "注意力是当下最稀缺的生产资料。"),
+            readingSample(id: "note_sample_2", title: "思考，快与慢",
+                          excerpt: "系统一快速、自动地运行，系统二则缓慢、费力，需要集中注意力。",
+                          annotation: "写作时需要主动调动系统二，避免被直觉牵着走。"),
+            readingSample(id: "note_sample_3", title: "娱乐至死",
+                          excerpt: "媒介的形式会塑造我们思考的方式，而不只是承载内容。",
+                          annotation: "长文的结构本身也在塑造读者的注意力。"),
+            readingSample(id: "note_sample_4", title: "写作这回事",
+                          excerpt: "写作是心灵感应，作者把画面清晰地传递给读者。",
+                          annotation: "具体的细节比抽象的概括更有力量。"),
+            readingSample(id: "note_sample_5", title: "金字塔原理",
+                          excerpt: "结论先行，以上统下，归类分组，逻辑递进。",
+                          annotation: "非虚构写作的段落也可以遵循这个顺序。"),
+            readingSample(id: "note_sample_6", title: "文心",
+                          excerpt: "写作是把思想用文字表达出来，须先有清晰的思考，才有清楚的文字。",
+                          annotation: "想清楚再写，比边写边想更省力。"),
+            Note(id: "note_sample_clip", title: L("注意力经济：为什么注意力成了最稀缺的资源"), project: pid, folder: "收录",
+                 body: L("当平台把用户的停留时长当作商品来交易，专注就从一个个人选择问题，变成了一场不对称的争夺。") + "\n\n" + L("可以放在第一章开头，用来说明注意力如何被一步步商品化。")),
+            Note(id: "note_sample_daily", title: L("读《深度工作》时的三个疑问"), project: pid, folder: "日常笔记",
+                 body: L("第一，深度工作时间一定要靠整块时间吗？第二，碎片时间能不能用来做收集和整理，而不是写作？第三，如何衡量一天的深度工作是否达标？")),
         ]
         var changed = false
         for (index, sample) in samples.enumerated() {
             var note = sample
             note.createdAt = Date().addingTimeInterval(-Double(index) * 3600)
             if let existing = notes.first(where: { $0.id == sample.id }) {
-                if existing.project != pid || existing.folder != sample.folder || existing.kind != sample.kind {
+                if existing.project != pid || existing.folder != sample.folder || existing.title != sample.title {
                     var moved = existing
-                    moved.kind = sample.kind
                     moved.project = pid
                     moved.folder = sample.folder
+                    moved.title = sample.title
                     _ = try? researchStore.save(moved)
                     changed = true
                 }
@@ -3265,13 +3252,10 @@ final class AppModel: ObservableObject {
             researchProjects = (try? researchStore.loadProjects()) ?? researchProjects
             notes = (try? researchStore.loadAll()) ?? notes
         }
-        if !researchProjects.contains(where: { $0.id == currentResearchID }) ||
-            !notes.contains(where: { $0.project == currentResearchID }) {
-            currentResearchID = pid
-            currentResearchFolder = ""
-            reloadResearchFolders()
-            persistResearchSelection()
-        }
+        currentResearchID = pid
+        currentResearchFolder = ""
+        reloadResearchFolders()
+        persistResearchSelection()
     }
 
     private func sampleRichDoc(title: String, paragraphs: [String], quote: String? = nil, citationParagraph: [TextRun]? = nil) -> RichDoc {

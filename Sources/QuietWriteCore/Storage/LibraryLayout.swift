@@ -150,9 +150,14 @@ public struct LibraryLayout: Sendable {
         researchProjectDir(projectID).appendingPathComponent("\(noteID).md")
     }
 
-    /// 资料项目内的图片附件目录；以点开头，不会出现在资料文件夹树里。
+    /// 资料库内的图片附件目录：与写作区一致，统一为 `assets/`。
     public func researchAssetsDir(_ projectID: String) -> URL {
-        researchProjectDir(projectID).appendingPathComponent(".assets", isDirectory: true)
+        researchProjectDir(projectID).appendingPathComponent("assets", isDirectory: true)
+    }
+
+    /// v2 资料库的回收站位于资料库目录内：`资料/<资料库名>/.trash/`。
+    public func researchLibraryTrashDir(_ projectID: String) -> URL {
+        researchProjectDir(projectID).appendingPathComponent(".trash", isDirectory: true)
     }
 
     /// 资料回收站：Research/.trash/<时间>-<资料id>/（隐藏目录，不计入资料项目与文件夹树）。

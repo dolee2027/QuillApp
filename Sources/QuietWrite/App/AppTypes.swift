@@ -71,6 +71,8 @@ struct Suggestion: Identifiable, Equatable {
     var status: SuggestionStatus = .pending
     /// 来自普通对话 / 计划步骤的「替换选区」建议使用自定义标题，不显示动作名。
     var titleOverride: String? = nil
+    /// 由「技能」生成的建议记录技能 id，便于重新生成时复用同一技能。
+    var skillID: String? = nil
 
     var title: String { titleOverride ?? (action.title + L("建议")) }
 }
@@ -263,18 +265,26 @@ struct AIMessage: Identifiable, Equatable {
     }
 }
 
+/// AI 会话的作用域：记录会话发生在哪个区域（写作 / 资料）与哪个节点上。
+struct AIConversationScope: Codable, Equatable, Sendable {
+    var area: String
+    var nodeID: String?
+}
+
 /// 会话记录（当前会话与历史会话统一格式，供持久化与会话切换）。
 struct AIConversation: Identifiable, Equatable {
     var id: String
     var title: String
     var updatedAt: Date
     var messages: [AIMessage]
+    var scope: AIConversationScope?
 
-    init(id: String = IDGen.new("conv"), title: String = L("新对话"), updatedAt: Date = Date(), messages: [AIMessage] = []) {
+    init(id: String = IDGen.new("conv"), title: String = L("新对话"), updatedAt: Date = Date(), messages: [AIMessage] = [], scope: AIConversationScope? = nil) {
         self.id = id
         self.title = title
         self.updatedAt = updatedAt
         self.messages = messages
+        self.scope = scope
     }
 }
 

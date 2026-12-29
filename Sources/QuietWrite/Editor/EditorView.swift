@@ -46,9 +46,8 @@ final class EditorContainerView: NSView {
     /// In focus mode the writing area becomes a real sheet of paper lying on a darker desk,
     /// with non-paper margins on both sides.
     var sheetRect: NSRect? {
-        guard showsPaper, bounds.height > 0 else { return nil }
-        let ideal = columnWidth + Self.paperMargin * 2
-        guard bounds.width >= ideal + 24 else { return nil }
+        guard showsPaper, bounds.height > 0, bounds.width >= 360 else { return nil }
+        let ideal = min(columnWidth + Self.paperMargin * 2, bounds.width)
         return NSRect(x: ((bounds.width - ideal) / 2).rounded(), y: bounds.minY, width: ideal, height: bounds.height)
     }
 

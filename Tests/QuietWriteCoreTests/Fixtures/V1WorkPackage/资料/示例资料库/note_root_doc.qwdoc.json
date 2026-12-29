@@ -1,0 +1,14 @@
+{
+  "paragraphs": [
+    {
+      "id": "p_fixture_0",
+      "runs": [
+        {
+          "text": "根目录正文"
+        }
+      ],
+      "style": "body"
+    }
+  ],
+  "schemaVersion": 1
+}

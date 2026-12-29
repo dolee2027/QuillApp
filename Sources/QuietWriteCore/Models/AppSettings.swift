@@ -266,6 +266,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var chatProfiles: [ChatProfile] = []
     public var activeChatProfileID: String? = nil
     public var aiMode: AIInteractionMode = .standard
+    /// 用户新建或导入的 AI 技能（内置技能见 `AISkillCatalog.builtIn`）。
+    public var customSkills: [AISkill] = []
     public var embedding: EmbeddingConfig = EmbeddingConfig()
     public var lastWorkID: String? = nil
     public var lastProjectID: String? = nil
@@ -304,6 +306,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         chatProfiles = try c.decodeIfPresent([ChatProfile].self, forKey: .chatProfiles) ?? []
         activeChatProfileID = try c.decodeIfPresent(String.self, forKey: .activeChatProfileID)
         aiMode = try c.decodeIfPresent(AIInteractionMode.self, forKey: .aiMode) ?? .standard
+        customSkills = try c.decodeIfPresent([AISkill].self, forKey: .customSkills) ?? []
         embedding = try c.decodeIfPresent(EmbeddingConfig.self, forKey: .embedding) ?? EmbeddingConfig()
         // 旧设置没有 profile 列表：若曾配置过模型，自动生成一套配置并设为当前。
         if chatProfiles.isEmpty, !chat.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

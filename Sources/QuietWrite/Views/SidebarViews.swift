@@ -511,30 +511,26 @@ struct DocumentOutlineSidebarView: View {
 
 // MARK: - Research (资料区)
 
-/// 资料区侧栏：资料项目切换 + 项目内的文件夹树（文件夹可嵌套）与读书笔记 / 日常笔记 / 收录。
+/// 资料区侧栏：唯一的资料库 + 库内的文件夹树（文件夹可嵌套）与读书笔记 / 日常笔记 / 收录。
 struct ResearchSidebarView: View {
     @EnvironmentObject var model: AppModel
     @State private var query = ""
     @State private var collapsed: Set<String> = []
 
     private enum Dialog: Equatable {
-        case newProject
-        case renameProject(id: String)
+        case renameLibrary(id: String)
         case newFolder(parent: String)
         case renameFolder(path: String)
         case renameNote(id: String)
-        case deleteProject(id: String, name: String, count: Int)
         case deleteFolder(path: String, count: Int)
         case deleteNote(id: String, title: String)
 
         var title: String {
             switch self {
-            case .newProject: return "新建资料项目"
-            case .renameProject: return "重命名资料项目"
+            case .renameLibrary: return "重命名资料库"
             case .newFolder: return "新建文件夹"
             case .renameFolder: return "重命名文件夹"
             case .renameNote: return "重命名资料"
-            case .deleteProject: return "删除资料项目"
             case .deleteFolder: return "删除文件夹"
             case .deleteNote: return "删除资料"
             }
@@ -542,18 +538,14 @@ struct ResearchSidebarView: View {
 
         var message: String {
             switch self {
-            case .newProject:
-                return L("资料项目用来收纳围绕某本书或某个主题的读书笔记、日常笔记和收录内容。")
-            case .renameProject:
-                return L("输入新的资料项目名称。")
+            case .renameLibrary:
+                return L("输入新的资料库名称。")
             case .newFolder:
                 return L("文件夹可以像在 Scrivener 里那样层层嵌套，用来按年份、书名或主题整理资料。")
             case .renameFolder:
                 return L("输入新的文件夹名称。")
             case .renameNote:
                 return L("输入资料在侧栏与引用中显示的标题，不影响正文内容。")
-            case .deleteProject(_, let name, let count):
-                return LF("将把资料项目「%@」及其中的 %d 条资料移到「资料回收站」，之后可在资料栏底部的回收站中恢复。", name, count)
             case .deleteFolder(let path, let count):
                 return LF("将把文件夹「%@」及其中的 %d 条资料移到「资料回收站」，之后可在资料栏底部的回收站中恢复。", ResearchSidebarView.lastComponent(of: path), count)
             case .deleteNote(_, let title):
@@ -563,23 +555,23 @@ struct ResearchSidebarView: View {
 
         var needsText: Bool {
             switch self {
-            case .newProject, .renameProject, .newFolder, .renameFolder, .renameNote: return true
-            case .deleteProject, .deleteFolder, .deleteNote: return false
+            case .renameLibrary, .newFolder, .renameFolder, .renameNote: return true
+            case .deleteFolder, .deleteNote: return false
             }
         }
 
         var isDestructive: Bool {
             switch self {
-            case .deleteProject, .deleteFolder, .deleteNote: return true
+            case .deleteFolder, .deleteNote: return true
             default: return false
             }
         }
 
         var confirmTitle: String {
             switch self {
-            case .newProject, .newFolder: return "新建"
-            case .renameProject, .renameFolder, .renameNote: return "保存"
-            case .deleteProject, .deleteFolder, .deleteNote: return "移到回收站"
+            case .newFolder: return "新建"
+            case .renameLibrary, .renameFolder, .renameNote: return "保存"
+            case .deleteFolder, .deleteNote: return "移到回收站"
             }
         }
     }
@@ -707,15 +699,7 @@ struct ResearchSidebarView: View {
                 .help(L("资料回收站"))
 
                 Menu {
-                    Button(L("新建资料项目…")) { beginDialog(.newProject) }
-                    Button(L("重命名资料项目…")) { beginDialog(.renameProject(id: model.currentResearchID)) }
-                    Button(L("删除资料项目…")) {
-                        if let target = model.currentResearch, model.researchProjects.count > 1 {
-                            let count = model.notes.filter { $0.project == target.id }.count
-                            dialog = .deleteProject(id: target.id, name: target.name, count: count)
-                        }
-                    }
-                    .disabled(model.researchProjects.count <= 1)
+                    Button(L("重命名资料库…")) { beginDialog(.renameLibrary(id: model.currentResearchID)) }
                     Divider()
                     Button(L("导入 Markdown / TXT…")) { model.importDocument() }
                 } label: {
@@ -744,52 +728,22 @@ struct ResearchSidebarView: View {
     }
 
     private var projectBar: some View {
-        Menu {
-            ForEach(model.researchProjects) { project in
-                Button {
-                    model.selectResearchProject(project.id)
-                } label: {
-                    if project.id == model.currentResearchID {
-                        Label(project.displayName, systemImage: "checkmark")
-                    } else {
-                        Text(project.displayName)
-                    }
-                }
-            }
-            Divider()
-            Button(L("新建资料项目…")) { beginDialog(.newProject) }
-            Button(L("重命名资料项目…")) { beginDialog(.renameProject(id: model.currentResearchID)) }
-            Button(L("删除资料项目…")) {
-                if let target = model.currentResearch, model.researchProjects.count > 1 {
-                    let count = model.notes.filter { $0.project == target.id }.count
-                    dialog = .deleteProject(id: target.id, name: target.name, count: count)
-                }
-            }
-            .disabled(model.researchProjects.count <= 1)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "books.vertical")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(model.theme.accent)
-                Text(model.currentResearchName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(model.theme.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundColor(model.theme.secondaryText)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground.opacity(0.65)))
-            .contentShape(Rectangle())
+        HStack(spacing: 6) {
+            Image(systemName: "books.vertical")
+                .font(.system(size: 11.5))
+                .foregroundColor(model.theme.accent)
+            Text(model.currentResearchName)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(model.theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 2)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .qwTooltip(L("切换 / 管理资料项目"))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground.opacity(0.65)))
+        .help(L("资料库"))
     }
 
     private var searchRow: some View {
@@ -877,7 +831,7 @@ struct ResearchSidebarView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundColor(model.theme.secondaryText)
                 .multilineTextAlignment(.center)
-            Text(L("读书笔记、日常笔记、收录的内容\n都可以放进这个资料项目。"))
+            Text(L("读书笔记、日常笔记、收录的内容\n都可以放进这个资料库。"))
                 .font(.system(size: 11.5))
                 .foregroundColor(model.theme.secondaryText.opacity(0.85))
                 .multilineTextAlignment(.center)
@@ -926,9 +880,7 @@ struct ResearchSidebarView: View {
 
     private func beginDialog(_ target: Dialog) {
         switch target {
-        case .newProject:
-            dialogText = ""
-        case .renameProject(let id):
+        case .renameLibrary(let id):
             dialogText = model.researchProjects.first(where: { $0.id == id })?.name ?? ""
         case .newFolder(let parent):
             dialogText = L("新文件夹")
@@ -938,7 +890,7 @@ struct ResearchSidebarView: View {
             dialogText = Self.lastComponent(of: path)
         case .renameNote(let id):
             dialogText = model.notes.first(where: { $0.id == id })?.displayTitle ?? ""
-        case .deleteProject, .deleteFolder, .deleteNote:
+        case .deleteFolder, .deleteNote:
             break
         }
         dialog = target
@@ -947,18 +899,14 @@ struct ResearchSidebarView: View {
     private func perform(_ target: Dialog) {
         let name = dialogText.trimmingCharacters(in: .whitespacesAndNewlines)
         switch target {
-        case .newProject:
-            model.createResearchProject(name: name)
-        case .renameProject(let id):
-            model.renameResearchProject(id: id, name: name)
+        case .renameLibrary:
+            model.renameResearchLibrary(name: name)
         case .newFolder(let parent):
             model.createResearchFolder(parentFolder: parent, name: name)
         case .renameFolder(let path):
             model.renameResearchFolder(path: path, newName: name)
         case .renameNote(let id):
             model.renameNote(id: id, title: name)
-        case .deleteProject(let id, _, _):
-            model.deleteResearchProject(id: id)
         case .deleteFolder(let path, _):
             model.deleteResearchFolder(path: path)
         case .deleteNote(let id, _):
@@ -1149,13 +1097,6 @@ struct NoteRow: View {
                 model.askAIAboutNote(noteID: note.id)
             }
             Divider()
-            if model.researchProjects.count > 1 {
-                Menu(L("移到资料项目")) {
-                    ForEach(model.researchProjects.filter { $0.id != note.project }) { project in
-                        Button(project.displayName) { model.moveNote(noteID: note.id, to: project.id) }
-                    }
-                }
-            }
             Menu(L("移到文件夹")) {
                 Button(L("根目录")) { model.moveNoteToFolder(noteID: note.id, folder: "") }
                 ForEach(model.researchFolders.filter { $0 != note.folder }, id: \.self) { folder in

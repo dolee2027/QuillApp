@@ -62,7 +62,7 @@ struct TrashPanelView: View {
 
             Text(tab == .project
                  ? L("项目回收站只属于当前创作项目。删除的小节或卷 / 章会先移到这里，可恢复到原来的位置。")
-                 : L("资料回收站只属于资料区。删除的资料、文件夹或资料项目会先移到这里，可恢复到原来的位置。"))
+                 : L("资料回收站只属于资料区。删除的资料或文件夹会先移到这里，可恢复到原来的位置。"))
                 .font(.system(size: 11.5))
                 .foregroundColor(model.theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

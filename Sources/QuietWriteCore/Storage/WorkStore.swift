@@ -66,6 +66,20 @@ public enum WorkFileError: LocalizedError {
 
 /// 工程包存储：`<文库根>/<工程名>.qwproj/`（Finder 中显示为单个工程文件）。
 /// 包内结构：`work.json`、`写作/`、`资料/`、`.quietwrite/`。
+public enum ResearchImportError: LocalizedError {
+    case targetAlreadyHasLibrary
+    case sourceHasNoLibrary
+
+    public var errorDescription: String? {
+        switch self {
+        case .targetAlreadyHasLibrary:
+            return L("当前工程已有资料，不能再导入另一个资料库")
+        case .sourceHasNoLibrary:
+            return L("来源工程没有资料库")
+        }
+    }
+}
+
 public final class WorkStore {
     public static let packageExtension = "qwproj"
     public static let metadataFileName = "work.json"
@@ -147,12 +161,12 @@ public final class WorkStore {
     }
 
     /// 新建工程包并初始化 `写作/`、`资料/`、`.quietwrite/`。
-    /// `copyResearchFrom` 中的其他工程包会复制其全部资料项目到新工程的 `资料/` 中。
+    /// 一个工程只有一个资料库；`copyResearchFrom` 指定来源工程包时，把它的唯一资料库原样复制到新工程。
     @discardableResult
     public static func create(in libraryRoot: URL,
                               name: String,
                               id: String? = nil,
-                              copyResearchFrom sources: [URL] = []) throws -> WorkInfo {
+                              copyResearchFrom source: URL? = nil) throws -> WorkInfo {
         let fm = FileManager.default
         let root = libraryRoot.standardizedFileURL
         try LibraryLayout.ensureLibraryRoot(root)
@@ -170,14 +184,15 @@ public final class WorkStore {
         do {
             try layout.ensureDirectories()
             try WorkStore(packageURL: packageURL).saveInfo(info)
-            let current = packageURL.standardizedFileURL
-            for source in sources {
+            if let source {
                 let srcURL = source.standardizedFileURL
-                guard srcURL != current, isWorkPackage(at: srcURL) else { continue }
-                let srcLayout = LibraryLayout(workPackage: srcURL)
-                for dir in srcLayout.researchProjectDirs() {
-                    let target = layout.allocateResearchProjectDir(named: dir.lastPathComponent)
-                    try fm.copyItem(at: dir, to: target)
+                let current = packageURL.standardizedFileURL
+                if srcURL != current, isWorkPackage(at: srcURL) {
+                    let srcLayout = LibraryLayout(workPackage: srcURL)
+                    if let dir = primaryResearchDir(in: srcLayout) {
+                        let target = layout.allocateResearchProjectDir(named: dir.lastPathComponent)
+                        try fm.copyItem(at: dir, to: target)
+                    }
                 }
             }
         } catch {
@@ -236,5 +251,115 @@ public final class WorkStore {
         }
         try fm.moveItem(at: packageURL, to: target)
         return target
+    }
+
+    // MARK: - 资料库导入
+
+    /// 只读读取某个工程包里的唯一资料库（不建目录、不创建默认资料库、不触发旧版迁移）。
+    public static func researchLibrary(inPackage packageURL: URL) -> ResearchProjectInfo? {
+        let layout = LibraryLayout(workPackage: packageURL)
+        guard let dir = primaryResearchDir(in: layout) else { return nil }
+        if let info = researchProjectInfo(in: dir) { return info }
+        return ResearchProjectInfo(id: dir.lastPathComponent, name: dir.lastPathComponent)
+    }
+
+    /// 把来源工程的唯一资料库复制进目标工程。
+    ///
+    /// - 目标工程已有资料库内容时拒绝导入，保证一个工程只有一个资料库。
+    /// - 原样保留 id 与内容：复制后两边各自独立演化，互不影响。
+    public static func importResearchLibrary(from sourcePackage: URL,
+                                             into targetLayout: LibraryLayout) throws -> ResearchImportReport {
+        let fm = FileManager.default
+        let targetDirs = targetLayout.researchProjectDirs()
+        if targetDirs.count > 1 || targetDirs.contains(where: libraryHasContent) {
+            throw ResearchImportError.targetAlreadyHasLibrary
+        }
+        let sourceLayout = LibraryLayout(workPackage: sourcePackage)
+        guard let sourceDir = primaryResearchDir(in: sourceLayout) else {
+            throw ResearchImportError.sourceHasNoLibrary
+        }
+        for dir in targetDirs {
+            try? fm.removeItem(at: dir)
+        }
+        let target = targetLayout.allocateResearchProjectDir(named: sourceDir.lastPathComponent)
+        try fm.copyItem(at: sourceDir, to: target)
+        let info = researchProjectInfo(in: target) ?? ResearchProjectInfo(id: target.lastPathComponent, name: target.lastPathComponent)
+        return ResearchImportReport(libraryName: info.displayName)
+    }
+
+    /// 选出来源工程的唯一资料库目录：优先默认「我的资料」，否则最早创建的。
+    private static func primaryResearchDir(in layout: LibraryLayout) -> URL? {
+        let dirs = layout.researchProjectDirs()
+        guard !dirs.isEmpty else { return nil }
+        if let def = dirs.first(where: { researchProjectInfo(in: $0)?.id == ResearchStore.defaultProjectID }) { return def }
+        return dirs.min { lhs, rhs in
+            let l = researchProjectInfo(in: lhs)?.createdAt ?? .distantFuture
+            let r = researchProjectInfo(in: rhs)?.createdAt ?? .distantFuture
+            if l == r { return lhs.lastPathComponent < rhs.lastPathComponent }
+            return l < r
+        }
+    }
+
+    /// 资料库里是否已有用户内容：任何资料文件、自定义文件夹都算有内容；默认空文件夹不算。
+    private static func libraryHasContent(in dir: URL) -> Bool {
+        let fm = FileManager.default
+        // v2：以 outline.json 为准，有任意资料条目或非默认文件夹才算有内容。
+        let outlineURL = dir.appendingPathComponent("outline.json")
+        if fm.fileExists(atPath: outlineURL.path) {
+            guard let outline = try? JSONCoding.read([OutlineNode].self, from: outlineURL) else { return false }
+            func hasContent(_ nodes: [OutlineNode], atRoot: Bool) -> Bool {
+                for node in nodes {
+                    if node.kind == .section { return true }
+                    if node.kind == .folder {
+                        if atRoot && ResearchStore.defaultFolderNames.contains(node.title) {
+                            if hasContent(node.children, atRoot: false) { return true }
+                        } else {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            return hasContent(outline, atRoot: true)
+        }
+        func walk(_ url: URL, relative: String) -> Bool {
+            guard let entries = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return false }
+            for entry in entries {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: entry.path, isDirectory: &isDir) else { continue }
+                let rel = relative.isEmpty ? entry.lastPathComponent : relative + "/" + entry.lastPathComponent
+                if isDir.boolValue {
+                    if relative.isEmpty && ResearchStore.defaultFolderNames.contains(rel) {
+                        if walk(entry, relative: rel) { return true }
+                    } else {
+                        return true
+                    }
+                } else if relative.isEmpty && entry.lastPathComponent == "research.json" {
+                    continue
+                } else {
+                    return true
+                }
+            }
+            return false
+        }
+        return walk(dir, relative: "")
+    }
+
+    /// 读取资料项目目录里 `research.json` 的元信息。
+    private static func researchProjectInfo(in dir: URL) -> ResearchProjectInfo? {
+        let url = dir.appendingPathComponent("research.json")
+        guard let data = try? Data(contentsOf: url),
+              var info = try? JSONDecoder().decode(ResearchProjectInfo.self, from: data) else { return nil }
+        if info.id.isEmpty { info.id = dir.lastPathComponent }
+        return info
+    }
+}
+
+/// 导入资料库的结果。
+public struct ResearchImportReport: Sendable {
+    public let libraryName: String
+
+    public init(libraryName: String) {
+        self.libraryName = libraryName
     }
 }

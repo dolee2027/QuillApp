@@ -261,10 +261,116 @@ extension AppModel {
         composerContext = []
     }
 
-    /// 把当前选区（无选区时退回当前段落）加入 AI 输入区，并展开 AI 栏（⌃U / 右键菜单）。
+    /// 把当前选区（无选区时退回当前段落）加入 AI 输入区，并展开 AI 栏（⌘U / 右键菜单）。
     func addSelectionToAIComposer() {
         revealAIPanel()
         addSelectionContext()
+    }
+
+    // MARK: - Skills
+
+    /// 全部可用技能：内置技能在前，用户新建 / 导入的技能在后。
+    var allSkills: [AISkill] {
+        AISkillCatalog.builtIn + settings.customSkills
+    }
+
+    var activeSkill: AISkill? {
+        skill(withID: activeSkillID)
+    }
+
+    func skill(withID id: String?) -> AISkill? {
+        AISkillCatalog.skill(withID: id, custom: settings.customSkills)
+    }
+
+    func setActiveSkill(id: String?) {
+        if let id, skill(withID: id) != nil {
+            activeSkillID = id
+            if aiNotice != nil { aiNotice = nil }
+        } else {
+            activeSkillID = nil
+        }
+    }
+
+    func clearActiveSkill() {
+        activeSkillID = nil
+    }
+
+    /// 新建自定义技能并设为当前待用技能；名称或指令为空时不保存。
+    @discardableResult
+    func addCustomSkill(name: String,
+                        summary: String = "",
+                        instruction: String,
+                        symbolName: String = "wand.and.stars") -> AISkill? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedInstruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, !trimmedInstruction.isEmpty else {
+            aiNotice = L("技能名称和指令不能为空。")
+            return nil
+        }
+        let trimmedSymbol = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let skill = AISkill(name: trimmedName,
+                            summary: trimmedSummary,
+                            instruction: trimmedInstruction,
+                            symbolName: trimmedSymbol.isEmpty ? "wand.and.stars" : trimmedSymbol,
+                            isBuiltin: false)
+        var s = settings
+        s.customSkills.append(skill)
+        applySettings(s)
+        activeSkillID = skill.id
+        aiNotice = nil
+        return skill
+    }
+
+    func deleteCustomSkill(id: String) {
+        var s = settings
+        s.customSkills.removeAll { $0.id == id }
+        applySettings(s)
+        if activeSkillID == id { activeSkillID = nil }
+    }
+
+    /// 读取外部技能文件（JSON / .qwskill）并导入为自定义技能。
+    @discardableResult
+    func importSkill(from url: URL) -> AISkill? {
+        guard let data = try? Data(contentsOf: url) else {
+            aiNotice = LF("无法读取技能文件「%@」。", url.lastPathComponent)
+            return nil
+        }
+        guard var skill = try? JSONDecoder().decode(AISkill.self, from: data), skill.isValid else {
+            aiNotice = L("技能文件格式不正确：需要 JSON，至少包含 name 与 instruction（或 prompt）。")
+            return nil
+        }
+        skill.isBuiltin = false
+        skill.name = skill.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        skill.summary = skill.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        skill.instruction = skill.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if skill.id.hasPrefix("builtin.") || self.skill(withID: skill.id) != nil {
+            skill.id = IDGen.new("skill")
+        }
+        var s = settings
+        s.customSkills.append(skill)
+        applySettings(s)
+        activeSkillID = skill.id
+        aiNotice = nil
+        statusText = LF("已导入技能「%@」", skill.displayName)
+        return skill
+    }
+
+    func importSkillFileFromPanel() {
+        let panel = NSOpenPanel()
+        panel.title = L("导入外部技能")
+        panel.message = L("选择技能 JSON 文件（.json 或 .qwskill）")
+        panel.prompt = L("导入")
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        var types: [UTType] = [.json]
+        if let skillType = UTType(filenameExtension: "qwskill") {
+            types.append(skillType)
+        }
+        panel.allowedContentTypes = types
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        _ = importSkill(from: url)
     }
 
     func addSelectionContext() {
@@ -731,22 +837,29 @@ extension AppModel {
         }
     }
 
-    private func sanitizeAIOutput(_ text: String) -> String {
+    func sanitizeAIOutput(_ text: String) -> String {
         let known = Set(notes.map { $0.id })
         return SuggestionParser.sanitizeCitations(in: text, knownNoteIDs: known)
     }
 
     // MARK: - Conversations
 
-    private var aiConversationStoreURL: URL {
+    private var aiConversationStoreDir: URL {
         layout.hiddenDir
             .appendingPathComponent("ai", isDirectory: true)
-            .appendingPathComponent("conversations.json")
+    }
+
+    /// 当前会话的作用域：资料区打开某条资料时为 research + noteID，否则为写作区 + 当前选中节点。
+    private var currentAIConversationScope: AIConversationScope {
+        if case .note(let id) = workspace {
+            return AIConversationScope(area: "research", nodeID: id)
+        }
+        return AIConversationScope(area: "writing", nodeID: selectedNodeID)
     }
 
     func loadAIConversations() {
         guard currentWork != nil else { return }
-        let store = AIConversationStore(url: aiConversationStoreURL)
+        let store = AIConversationStore(directory: aiConversationStoreDir)
         let loaded = store.load()
         let all = loaded.conversations
         if let cid = loaded.currentID, let current = all.first(where: { $0.id == cid }), !current.messages.isEmpty {
@@ -762,6 +875,7 @@ extension AppModel {
         }
         composerText = ""
         composerContext = []
+        activeSkillID = nil
         suppressAutoContextForNextSend = false
         aiNotice = nil
         isStreamingAI = false
@@ -769,11 +883,11 @@ extension AppModel {
 
     func saveAIConversations() {
         guard currentWork != nil else { return }
-        let store = AIConversationStore(url: aiConversationStoreURL)
+        let store = AIConversationStore(directory: aiConversationStoreDir)
         let currentID: String? = messages.isEmpty ? nil : currentConversationID
         var ordered: [AIConversation] = []
         if !messages.isEmpty {
-            ordered.append(AIConversation(id: currentConversationID, title: aiConversationTitle, updatedAt: Date(), messages: messages))
+            ordered.append(AIConversation(id: currentConversationID, title: aiConversationTitle, updatedAt: Date(), messages: messages, scope: currentAIConversationScope))
         }
         let rest = archivedConversations
             .filter { $0.id != currentConversationID }
@@ -815,6 +929,7 @@ extension AppModel {
         aiConversationTitle = L("新对话")
         composerText = ""
         composerContext = []
+        activeSkillID = nil
         suppressAutoContextForNextSend = false
         aiNotice = nil
         voiceInput.cancel()
@@ -837,7 +952,7 @@ extension AppModel {
     func newConversation() {
         if isStreamingAI { stopStreaming() }
         if !messages.isEmpty {
-            let current = AIConversation(id: currentConversationID, title: aiConversationTitle, updatedAt: Date(), messages: messages)
+            let current = AIConversation(id: currentConversationID, title: aiConversationTitle, updatedAt: Date(), messages: messages, scope: currentAIConversationScope)
             archivedConversations.removeAll { $0.id == currentConversationID }
             archivedConversations.insert(current, at: 0)
         }
@@ -845,6 +960,7 @@ extension AppModel {
         aiConversationTitle = L("新对话")
         messages = []
         composerContext = []
+        activeSkillID = nil
         aiNotice = nil
         scheduleAIPersist()
     }
@@ -855,7 +971,7 @@ extension AppModel {
               let target = archivedConversations.first(where: { $0.id == id }) else { return }
         var archived = archivedConversations.filter { $0.id != id }
         if !messages.isEmpty {
-            let current = AIConversation(id: currentConversationID, title: aiConversationTitle, updatedAt: Date(), messages: messages)
+            let current = AIConversation(id: currentConversationID, title: aiConversationTitle, updatedAt: Date(), messages: messages, scope: currentAIConversationScope)
             archived.removeAll { $0.id == currentConversationID }
             archived.insert(current, at: 0)
         }
@@ -864,6 +980,7 @@ extension AppModel {
         aiConversationTitle = target.title
         messages = target.messages
         composerContext = []
+        activeSkillID = nil
         aiNotice = nil
         scheduleAIPersist()
     }
@@ -1098,7 +1215,7 @@ extension AppModel {
         }
         let joined = parts.joined(separator: "\n\n")
         let (content, truncated) = trimToBudget(joined, limit: Self.aiContextFileLimit)
-        let title = folder.isEmpty ? LF("资料项目 · %@", currentResearchName) : LF("资料文件夹 · %@", folder)
+        let title = folder.isEmpty ? LF("资料库 · %@", currentResearchName) : LF("资料文件夹 · %@", folder)
         addContextItem(AIContextItem(kind: .material,
                                      title: title,
                                      subtitle: LF("%d 条资料", matched.count),

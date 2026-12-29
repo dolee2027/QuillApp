@@ -75,6 +75,15 @@ final class EditorController: NSObject, ObservableObject {
         textView.onPasteImage = { [weak self] image in
             self?.insertImage(image: image) ?? false
         }
+        textView.onPasteImageData = { [weak self] data, ext in
+            self?.insertImageData(data, ext: ext) ?? false
+        }
+        textView.onPasteImageFile = { [weak self] url in
+            self?.insertImageFile(at: url) ?? false
+        }
+        textView.onPasteRichSegments = { [weak self] segments in
+            self?.pasteSegments(segments) ?? false
+        }
         textView.onEditImage = { [weak self] in
             guard let ref = self?.textView?.currentImageRef else { return }
             self?.onEditImage?(ref)
@@ -131,13 +140,18 @@ final class EditorController: NSObject, ObservableObject {
         }
     }
 
+    private var effectiveColumnWidth: CGFloat? {
+        guard let width = editorContainer?.bounds.width, width > 0 else { return nil }
+        return max(200, min(CGFloat(currentSettings.columnWidth), width - 56))
+    }
+
     private func apply(merged: MergedDoc, sectionIDs: [String], settings: AppSettings, theme: AppTheme, preserveSelection: Bool, volumeLabels: [String: String] = [:]) {
         guard let tv = textView, let storage = tv.textStorage else { return }
         let savedSelection = preserveSelection ? tv.selectedRange() : NSRange(location: 0, length: 0)
         tv.configure(settings: settings, theme: theme)
         tv.assetsDir = assetsDir
         tv.volumeLabels = volumeLabels
-        let attributed = AttributedCodec.build(merged: merged, settings: settings, theme: theme, assetsDir: assetsDir, volumeLabels: volumeLabels)
+        let attributed = AttributedCodec.build(merged: merged, settings: settings, theme: theme, assetsDir: assetsDir, volumeLabels: volumeLabels, maxColumnWidth: effectiveColumnWidth)
         storage.beginEditing()
         storage.setAttributedString(attributed)
         storage.endEditing()
@@ -165,7 +179,7 @@ final class EditorController: NSObject, ObservableObject {
         let selection = tv.selectedRange()
         tv.configure(settings: settings, theme: theme)
         tv.assetsDir = assetsDir
-        let attributed = AttributedCodec.build(merged: merged, settings: settings, theme: theme, assetsDir: assetsDir, volumeLabels: volumeLabels)
+        let attributed = AttributedCodec.build(merged: merged, settings: settings, theme: theme, assetsDir: assetsDir, volumeLabels: volumeLabels, maxColumnWidth: effectiveColumnWidth)
         storage.beginEditing()
         storage.setAttributedString(attributed)
         storage.endEditing()
@@ -648,7 +662,47 @@ final class EditorController: NSObject, ObservableObject {
         return insertImageData(png, ext: "png", naturalSize: size)
     }
 
-    private func insertImageData(_ data: Data, ext: String, naturalSize: NSSize) -> Bool {
+    /// 把复制 / 粘贴段依次写入编辑器：文字段保留段落样式，图片段另存为 assets 文件并插入图片块。
+    private func pasteSegments(_ segments: [QWPasteSegment]) -> Bool {
+        guard textView != nil else { return false }
+        var inserted = false
+        for segment in segments {
+            switch segment {
+            case .text(let text, let style):
+                guard !text.isEmpty else { continue }
+                insertPastedText(text, style: style)
+                inserted = true
+            case .image(let data, let ext, let scale, let alignment):
+                if insertImageData(data, ext: ext, preservedScale: scale, alignment: alignment) {
+                    inserted = true
+                }
+            }
+        }
+        return inserted
+    }
+
+    private func insertPastedText(_ text: String, style: ParagraphStyle) {
+        guard let tv = textView else { return }
+        let sid = sectionIDForInsertion()
+        let lines = text.components(separatedBy: "\n")
+        let result = NSMutableAttributedString()
+        for (index, line) in lines.enumerated() {
+            let pid = IDGen.new("p")
+            var attrs = AttributedCodec.paragraphAttributes(style: style, bold: false, italic: false,
+                                                            settings: currentSettings, theme: currentTheme,
+                                                            paragraphID: pid, sectionID: sid)
+            if !line.isEmpty { result.append(NSAttributedString(string: line, attributes: attrs)) }
+            if index < lines.count - 1 {
+                attrs[.qwNextSectionID] = sid
+                result.append(NSAttributedString(string: "\n", attributes: attrs))
+            }
+        }
+        guard result.length > 0 else { return }
+        tv.insertText(result, replacementRange: tv.selectedRange())
+    }
+
+    private func insertImageData(_ data: Data, ext: String, naturalSize: NSSize? = nil,
+                                 preservedScale: Double? = nil, alignment: ParagraphAlignment? = nil) -> Bool {
         guard let tv = textView, let dir = assetsDir else { return false }
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -661,17 +715,29 @@ final class EditorController: NSObject, ObservableObject {
             try data.write(to: fileURL, options: .atomic)
         } catch { return false }
         let pixels = ImageThumbnailCache.pixelInfo(at: fileURL)
+        let fallbackSize: NSSize
+        if let naturalSize, naturalSize.width > 0, naturalSize.height > 0 {
+            fallbackSize = naturalSize
+        } else if let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 {
+            fallbackSize = image.size
+        } else {
+            fallbackSize = NSSize(width: max(1, pixels?.width ?? 100), height: max(1, pixels?.height ?? 100))
+        }
         let pointWidth: Double
         let pointHeight: Double
         if let pixels, pixels.dpi > 0 {
             pointWidth = Double(pixels.width) * 72.0 / Double(pixels.dpi)
             pointHeight = Double(pixels.height) * 72.0 / Double(pixels.dpi)
         } else {
-            pointWidth = naturalSize.width
-            pointHeight = naturalSize.height
+            pointWidth = fallbackSize.width
+            pointHeight = fallbackSize.height
         }
         let maxWidth = Double(tv.textContainer?.size.width ?? tv.columnWidth)
-        let fit = max(0.02, min(1.0, maxWidth / max(1, pointWidth)))
+        let widthFit = max(0.02, maxWidth / max(1, pointWidth))
+        var fit = min(1.0, widthFit)
+        if let preservedScale {
+            fit = min(max(0.02, preservedScale), widthFit)
+        }
         var ref = ImageRef(id: id,
                            filename: filename,
                            scale: fit,
@@ -679,13 +745,13 @@ final class EditorController: NSObject, ObservableObject {
                            naturalHeight: pointHeight,
                            pixelWidth: pixels.map { Double($0.width) },
                            pixelHeight: pixels.map { Double($0.height) })
-        // 若原始宽度大于栏宽，用精确比例贴合栏宽。
-        if pointWidth > maxWidth {
+        // 若原始宽度大于栏宽且没有保留原缩放，用精确比例贴合栏宽。
+        if preservedScale == nil, pointWidth > maxWidth {
             ref.scale = max(0.02, maxWidth / pointWidth)
         }
         let nsImage = ImageThumbnailCache.shared.image(at: fileURL) ?? NSImage(data: data)
         let sid = sectionIDForInsertion()
-        let imageString = AttributedCodec.imageAttributedString(ref: ref, image: nsImage, sectionID: sid, settings: currentSettings, theme: currentTheme, alignment: .center)
+        let imageString = AttributedCodec.imageAttributedString(ref: ref, image: nsImage, sectionID: sid, settings: currentSettings, theme: currentTheme, alignment: alignment ?? .center)
         let block = NSMutableAttributedString(attributedString: imageString)
         var newlineAttrs = AttributedCodec.paragraphAttributes(style: .body, bold: false, italic: false, settings: currentSettings, theme: currentTheme, paragraphID: IDGen.new("p"), sectionID: sid)
         newlineAttrs[.qwNextSectionID] = sid

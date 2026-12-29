@@ -44,6 +44,9 @@ struct RootView: View {
         .sheet(isPresented: $model.newWorkSheetVisible) {
             NewWorkView().environmentObject(model)
         }
+        .sheet(isPresented: $model.importResearchSheetVisible) {
+            ImportResearchView().environmentObject(model)
+        }
         .overlay(alignment: .topLeading) {
             if let tip = model.hoverTip {
                 Text(tip.text)
@@ -136,7 +139,7 @@ struct MainWorkspaceView: View {
                             .frame(width: widths.sidebar)
                         ResizableDivider(side: .left, width: widths.sidebar,
                                          onResize: { value, persist in
-                                            let maxW = min(PaneMetrics.maxSidebarWidth, Double(geo.size.width) * 0.35)
+                                            let maxW = PaneMetrics.maxSidebarWidth(available: Double(geo.size.width), ai: widths.ai)
                                             model.setSidebarWidth(PaneMetrics.clamp(value, min: PaneMetrics.minSidebarWidth, max: maxW), persist: persist)
                                          },
                                          onReset: {
@@ -157,7 +160,7 @@ struct MainWorkspaceView: View {
                     if aiShown {
                         ResizableDivider(side: .right, width: widths.ai,
                                          onResize: { value, persist in
-                                            let maxW = min(PaneMetrics.maxAIWidth, Double(geo.size.width) * 0.5)
+                                            let maxW = PaneMetrics.maxAIWidth(available: Double(geo.size.width), sidebar: widths.sidebar)
                                             model.setAIWidth(PaneMetrics.clamp(value, min: PaneMetrics.minAIWidth, max: maxW), persist: persist)
                                          },
                                          onReset: {
@@ -274,6 +277,8 @@ struct TopBar: View {
                 Button(L("重命名当前工程…")) { model.promptRenameCurrentWork() }
                     .disabled(model.currentWork == nil)
                 Button(L("在 Finder 中显示工程")) { model.revealCurrentWorkInFinder() }
+                    .disabled(model.currentWork == nil)
+                Button(L("导入资料库…")) { model.importResearchSheetVisible = true }
                     .disabled(model.currentWork == nil)
                 Button(L("关闭工程")) { model.closeWork() }
                     .disabled(model.currentWork == nil)
@@ -1584,11 +1589,12 @@ struct WelcomeView: View {
     }
 }
 
-/// 新建工程的完整选项：工程名 + 从其他工程复制资料项目（写作项目不复制）。
+/// 新建工程的完整选项：工程名 + 从其他工程复制唯一资料库（写作项目不复制）。
 struct NewWorkView: View {
     @EnvironmentObject var model: AppModel
     @State private var name = ""
-    @State private var copyIDs: Set<String> = []
+    /// 来源工程（单选）。空字符串表示空白资料区。
+    @State private var sourceWorkID = ""
 
     private var sourceWorks: [WorkInfo] {
         model.works
@@ -1613,23 +1619,20 @@ struct NewWorkView: View {
             }
             if !sourceWorks.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L("资料区初始化"))
+                    Text(L("资料库初始化"))
                         .font(.system(size: 11))
                         .foregroundColor(model.theme.secondaryText)
-                    Text(L("默认是空白资料区（首次打开会创建「我的资料」）。也可以勾选其他工程，把它们的资料项目复制到新工程里复用。"))
+                    Text(L("默认是空白资料区（首次打开会创建「我的资料」）。也可以选择一个工程，把它的资料库原样复制到新工程里；复制后两边独立演化，互不影响。"))
                         .font(.system(size: 11))
                         .foregroundColor(model.theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                    ForEach(sourceWorks) { work in
-                        Toggle(isOn: Binding(get: { copyIDs.contains(work.id) }, set: { on in
-                            if on { copyIDs.insert(work.id) } else { copyIDs.remove(work.id) }
-                        })) {
-                            Text(LF("复制「%@」的资料项目", work.name))
-                                .font(.system(size: 12))
-                                .foregroundColor(model.theme.text)
+                    Picker(L("来源工程"), selection: $sourceWorkID) {
+                        Text(L("不复制（空白资料区）")).tag("")
+                        ForEach(sourceWorks) { work in
+                            Text(work.name).tag(work.id)
                         }
-                        .toggleStyle(.checkbox)
                     }
+                    .pickerStyle(.radioGroup)
                 }
             }
             HStack {
@@ -1647,6 +1650,61 @@ struct NewWorkView: View {
 
     private func create() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = model.createWork(name: trimmed.isEmpty ? L("未命名工程") : trimmed, copyResearchFrom: Array(copyIDs))
+        _ = model.createWork(name: trimmed.isEmpty ? L("未命名工程") : trimmed,
+                             copyResearchFrom: sourceWorkID.isEmpty ? nil : sourceWorkID)
+    }
+}
+
+/// 事后把其他工程的唯一资料库复制进当前工程（仅当前工程资料库为空时）。
+struct ImportResearchView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var sourceWorkID = ""
+
+    private var sourceWorks: [WorkInfo] { model.importSourceWorks }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L("导入资料库"))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(model.theme.text)
+            Text(L("把另一个工程的资料库复制到当前工程。原样复制 id 与内容，复制后两边独立演化，互不影响；当前工程的资料库已有资料时不能导入。"))
+                .font(.system(size: 11.5))
+                .foregroundColor(model.theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if sourceWorks.isEmpty {
+                Text(L("文库里还没有其他工程可导入。"))
+                    .font(.system(size: 12))
+                    .foregroundColor(model.theme.secondaryText)
+            } else {
+                Picker(L("来源工程"), selection: $sourceWorkID) {
+                    ForEach(sourceWorks) { work in
+                        Text(work.name).tag(work.id)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+            }
+            HStack {
+                Spacer()
+                Button(L("取消")) { model.importResearchSheetVisible = false }
+                    .keyboardShortcut(.cancelAction)
+                Button(L("导入")) { performImport() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(sourceWorkID.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .background(model.theme.windowBackground)
+        .onAppear {
+            if sourceWorkID.isEmpty, let first = sourceWorks.first {
+                sourceWorkID = first.id
+            }
+        }
+    }
+
+    private func performImport() {
+        if model.importResearchLibrary(from: sourceWorkID) {
+            model.importResearchSheetVisible = false
+        }
     }
 }

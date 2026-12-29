@@ -23,7 +23,7 @@ import Foundation
 /// - 遇到更旧的版本时走迁移路径升级（旧版文库见 `LibraryMigrator`）。
 public enum FormatVersion {
     /// 当前应用写出的格式版本。
-    public static let current = 1
+    public static let current = 2
 
     /// 当前应用仍能直接读取的最低版本；更早的需先迁移。
     public static let minimumSupported = 1

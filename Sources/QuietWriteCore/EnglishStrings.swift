@@ -198,8 +198,8 @@ public enum EnglishStrings {
         "资料栏里的资料与文件夹可以右键「作为上下文发给 AI」，或直接拖入 AI 输入框，成为这次对话的上下文。":
             "Right-click a note or folder in Research and choose \"Send to AI as Context\", or drag it straight into the AI composer.",
         "AI 写作副驾驶": "AI Writing Copilot",
-        "右侧 AI 栏底部是一个完整的写作输入区：自动附带当前选区、段落与小节作为上下文，可通过 + 菜单或 @ 提及添加资料、大纲、文本文件或图片；输入 / 可调用续写、改进、精简、扩写、查出处等命令。":
-            "The composer at the bottom of the AI panel automatically includes the current selection, paragraph, and section as context. Use + or @ to add notes, outline items, text files, or images; type / for commands such as continue, improve, tighten, expand, and verify sources.",
+        "右侧 AI 栏底部是一个完整的写作输入区：自动附带当前选区、段落与小节作为上下文；点 + 打开菜单，可在「@ 添加上下文」里添加当前选区、当前小节、文件或图片与剪贴板内容，在「技能」里搜索并使用技能（如「整理读书摘录」：修正错字、接上断句、清理多余符号并按条目排版，只整理不续写），也可新建或导入外部技能；输入 @ 可提及资料与大纲，输入 / 可调用续写、改进、精简、扩写、查出处等命令。":
+            "The composer at the bottom of the AI panel automatically includes the current selection, paragraph, and section as context. Click + to open the menu: use \"@ Add Context\" to add the current selection, current section, files or images, and clipboard content, or use \"Skill\" to search and run skills (such as Organize Reading Excerpts, which fixes typos, rejoins broken sentences, removes extra symbols, and formats bullet entries without continuing the text); you can also create skills or import external skill files. Type @ to mention notes and outline items, or / for commands such as continue, improve, tighten, expand, and verify sources.",
         "底部可切换「标准 / 计划 / 仅回答」模式与已配置的模型，也可点击麦克风进行语音输入。标准模式会参考当前选区与段落；仅回答模式只做问答与核对，不自动附带选区、也不提示插入正文；计划模式会先生成可勾选的步骤，由你确认后逐步执行。AI 不会自动改动正文，所有插入与替换都可 ⌘Z 撤销。":
             "Choose Standard, Plan, or Answer Only mode and pick any configured model at the bottom, or tap the microphone for voice input. Standard mode uses the current selection and paragraph as context; Answer Only mode answers questions and checks sources without automatically attaching the selection or offering to insert text; Plan mode first drafts checkable steps and runs them only after you approve. AI never edits your manuscript silently, and every insertion or replacement can be undone with ⌘Z.",
         "设置 →「语言」可切换简体中文与 English，界面与 AI 回复会同步切换。":
@@ -264,6 +264,93 @@ public enum EnglishStrings {
 
         // 资料区专注模式
         "当前资料总字数": "Current Note Word Count",
+
+        // 资料库导入
+        "导入资料库": "Import Research Library",
+        "导入资料库…": "Import Research Library…",
+        "来源工程": "Source Project",
+        "不复制（空白资料区）": "Don't Copy (Empty Research)",
+        "文库里还没有其他工程可导入。": "There is no other project in the library to import from.",
+        "请先打开一个工程": "Open a project first.",
+        "请选择一个来源工程": "Please choose a source project.",
+        "没有可导入的资料项目": "No research project to import.",
+        "已导入 %d 个资料项目": "Imported %d research project(s).",
+        "已跳过 %d 个资料项目（当前工程已有同名资料）": "Skipped %d research project(s) — this project already has one with the same ID.",
+        "导入资料库失败：%@": "Failed to import the research library: %@",
+        "默认是空白资料区（首次打开会创建「我的资料」）。也可以选择一个工程，把它的资料项目复制到新工程里复用；原样复制，复制后两边独立演化，互不影响。":
+            "The research area starts empty (\"My Research\" is created on first open). You can also pick one project and copy its research folders into the new one. The copy is verbatim, and afterwards the two evolve independently.",
+        "把另一个工程的资料项目复制到当前工程。原样复制 id 与内容，复制后两边独立演化，互不影响；当前工程已有的同名资料不会被覆盖。":
+            "Copy another project's research folders into the current one. IDs and content are copied verbatim, and afterwards the two evolve independently. Research with the same ID already in this project is never overwritten.",
+
+        // 单资料库
+        "资料库": "Research Library",
+        "资料库初始化": "Research Library Setup",
+        "资料库 · %@": "Research Library · %@",
+        "未命名资料库": "Untitled Research Library",
+        "重命名资料库": "Rename Research Library",
+        "重命名资料库…": "Rename Research Library…",
+        "输入新的资料库名称。": "Enter a new name for the research library.",
+        "资料按资料库与文件夹输出为 .md。": "Research notes are written as .md grouped by library and folder.",
+        "读书笔记、日常笔记、收录的内容\n都可以放进这个资料库。":
+            "Reading notes, daily notes, and clippings\ncan all go into this research library.",
+        "资料回收站只属于资料区。删除的资料或文件夹会先移到这里，可恢复到原来的位置。":
+            "Research Trash belongs only to the research area. Deleted notes or folders land here first and can be restored to their original location.",
+        "当前工程已有资料，不能再导入另一个资料库": "This project already has research notes; another research library cannot be imported.",
+        "来源工程没有资料库": "The source project has no research library.",
+        "已导入资料库「%@」": "Imported research library \"%@\".",
+        "导入失败：还没有资料库": "Import Failed: No Research Library Yet",
+        "默认是空白资料区（首次打开会创建「我的资料」）。也可以选择一个工程，把它的资料库原样复制到新工程里；复制后两边独立演化，互不影响。":
+            "The research area starts empty (\"My Research\" is created on first open). You can also pick one project and copy its research library into the new one verbatim; afterwards the two evolve independently.",
+        "把另一个工程的资料库复制到当前工程。原样复制 id 与内容，复制后两边独立演化，互不影响；当前工程的资料库已有资料时不能导入。":
+            "Copy another project's research library into this one. IDs and content are copied verbatim, and afterwards the two evolve independently. Import is only possible while this project's research library is still empty.",
+        "日常笔记": "Daily note",
+
+        // AI 技能
+        "技能": "Skill",
+        "AI 技能": "AI Skills",
+        "整理读书摘录": "Organize Reading Excerpts",
+        "整理读书笔记": "Organize Reading Notes",
+        "修正错字、接上断句、清理多余符号，按条目排版；只整理，不续写。":
+            "Fix typos, rejoin broken sentences, remove extra symbols, and format as bullet entries; organize only, never continue writing.",
+        "把零散笔记按主题分条整理，保留原文信息；只整理，不续写。":
+            "Organize scattered notes into themed bullet entries and keep the original information; organize only, never continue writing.",
+        "@ 添加上下文": "@ Add Context",
+        "添加上下文或使用技能": "Add context or use a skill",
+        "「%@」· 按 Enter 执行，可补充要求…": "\"%@\" · Press Enter to run, or add instructions…",
+        "当前选区（%d 字）": "Current Selection (%d words)",
+        "当前选区（未选中，使用当前段落）": "Current Selection (nothing selected; uses current paragraph)",
+        "搜索技能…": "Search skills…",
+        "没有匹配的技能": "No matching skills",
+        "新建技能…": "New Skill…",
+        "新建技能": "New Skill",
+        "导入外部技能…": "Import External Skill…",
+        "导入外部技能": "Import External Skill",
+        "导入技能文件…": "Import Skill File…",
+        "管理技能…": "Manage Skills…",
+        "返回": "Back",
+        "内置": "Built-in",
+        "例如「整理读书摘录」": "For example: Organize Reading Excerpts",
+        "简介": "Summary",
+        "可选 · 一句话说明这个技能的用途": "Optional · one sentence describing what this skill does",
+        "指令": "Instructions",
+        "指令会随请求发给 AI；可以写明“只整理、不续写”等要求。":
+            "The instructions are sent to the AI with each request; you can specify rules such as \"organize only, never continue writing.\"",
+        "正在执行技能…": "Running skill…",
+        "技能名称和指令不能为空。": "Skill name and instructions cannot be empty.",
+        "无法读取技能文件「%@」。": "Could not read skill file \"%@\".",
+        "技能文件格式不正确：需要 JSON，至少包含 name 与 instruction（或 prompt）。":
+            "Invalid skill file: it must be JSON containing at least name and instruction (or prompt).",
+        "选择技能 JSON 文件（.json 或 .qwskill）": "Choose a skill JSON file (.json or .qwskill)",
+        "已导入技能「%@」": "Imported skill \"%@\"",
+        "找不到这个技能，请重新选择技能。": "Skill not found. Please choose a skill again.",
+        "模型返回的内容为空。": "The model returned empty content.",
+        "这个技能已被删除，无法重新生成。": "This skill has been deleted and cannot be regenerated.",
+        "在 AI 输入栏的 + → 技能 中选择使用。内置技能开箱可用；自定义技能保存在本机设置里。":
+            "Choose a skill from + → Skills in the AI composer. Built-in skills are ready to use; custom skills are stored in local settings.",
+        "外部技能文件": "External Skill Files",
+        "导入 JSON 格式的技能文件（扩展名 .json 或 .qwskill）。至少包含 name 与 instruction（也可以写 prompt），id、summary、symbol 可选。":
+            "Import skill files in JSON format (.json or .qwskill). They must include name and instruction (or prompt); id, summary, and symbol are optional.",
+        "示例：": "Example:",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

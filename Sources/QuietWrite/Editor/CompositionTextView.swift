@@ -24,6 +24,22 @@ enum TableEditCommand: Equatable {
     case deleteColumn
 }
 
+/// 复制 / 粘贴时的一段内容：文字段带段落样式，图片段携带原图数据与可选缩放/对齐。
+enum QWPasteSegment {
+    case text(String, ParagraphStyle)
+    case image(data: Data, ext: String, scale: Double?, alignment: ParagraphAlignment?)
+}
+
+private extension NSPasteboard.PasteboardType {
+    static let qwRichContent = NSPasteboard.PasteboardType("com.quietwrite.rich-content")
+    static let png = NSPasteboard.PasteboardType("public.png")
+    static let jpeg = NSPasteboard.PasteboardType("public.jpeg")
+    static let tiff = NSPasteboard.PasteboardType("public.tiff")
+    static let gif = NSPasteboard.PasteboardType("com.compuserve.gif")
+    static let bmp = NSPasteboard.PasteboardType("com.microsoft.bmp")
+    static let heic = NSPasteboard.PasteboardType("public.heic")
+}
+
 final class CompositionTextView: NSTextView {
     var qwSettings = AppSettings()
     var qwTheme: AppTheme = .paper
@@ -37,6 +53,9 @@ final class CompositionTextView: NSTextView {
     var volumeLabels: [String: String] = [:]
     var onEscape: (() -> Bool)?
     var onPasteImage: ((NSImage) -> Bool)?
+    var onPasteImageData: ((Data, String) -> Bool)?
+    var onPasteImageFile: ((URL) -> Bool)?
+    var onPasteRichSegments: (([QWPasteSegment]) -> Bool)?
     var onEditImage: (() -> Void)?
     var onFocusChange: (() -> Void)?
     var onContextMenuAIAction: ((AIAction) -> Void)?
@@ -92,9 +111,6 @@ final class CompositionTextView: NSTextView {
         qwSettings = settings
         qwTheme = theme
         columnWidth = CGFloat(settings.columnWidth)
-        if let container = textContainer, abs(container.size.width - columnWidth) > 0.5 {
-            container.size.width = columnWidth
-        }
         isTypewriterEnabled = settings.typewriterScrolling
         isCurrentLineHighlightEnabled = settings.currentLineHighlight
         focusDimLevel = settings.focusDimLevel
@@ -118,6 +134,11 @@ final class CompositionTextView: NSTextView {
     func updateColumnInsets() {
         let available = enclosingScrollView?.contentSize.width ?? superview?.bounds.width ?? columnWidth
         let side = max(28, (available - columnWidth) / 2)
+        // 中间栏被两侧面板挤窄时，同步收窄文字列，避免文字与图片超出可视区被裁切。
+        let fittedWidth = max(200, min(columnWidth, available - side * 2))
+        if let container = textContainer, abs(container.size.width - fittedWidth) > 0.5 {
+            container.size.width = fittedWidth
+        }
         if abs(textContainerInset.width - side) > 0.5 {
             textContainerInset = NSSize(width: side, height: 56)
         }
@@ -532,7 +553,7 @@ final class CompositionTextView: NSTextView {
         // AI 协作：选区入对话框 + 快捷写作动作。
         let addTitle = hasSelection ? L("把选区加入 AI 对话框") : L("把当前段落加入 AI 对话框")
         let addItem = NSMenuItem(title: addTitle, action: #selector(qwMenuAddSelectionToAI(_:)), keyEquivalent: "u")
-        addItem.keyEquivalentModifierMask = .control
+        addItem.keyEquivalentModifierMask = .command
         addItem.target = self
         addItem.isEnabled = hasText && onContextMenuAddSelectionToAI != nil
         menu.addItem(addItem)
@@ -712,10 +733,10 @@ final class CompositionTextView: NSTextView {
         if event.keyCode == 53 && !hasMarkedText() {
             if onEscape?() == true { return }
         }
-        // ⌃U：把当前选区（无选区时为当前段落）加入 AI 对话框，优先于 NSTextView 默认按键绑定。
+        // ⌘U：把当前选区（无选区时为当前段落）加入 AI 对话框，优先于 NSTextView 默认按键绑定。
+        let relevantModifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if !hasMarkedText(),
-           event.modifierFlags.contains(.control),
-           !event.modifierFlags.contains(.command),
+           relevantModifiers == .command,
            event.charactersIgnoringModifiers?.lowercased() == "u" {
             onContextMenuAddSelectionToAI?()
             return
@@ -727,22 +748,229 @@ final class CompositionTextView: NSTextView {
         if !hasMarkedText(), onEscape?() == true { return }
     }
 
-    // MARK: - Plain text paste keeps the document clean; image paste inserts a figure
+    // MARK: - Copy / paste: keep plain text clean, and carry images with it
 
-    override func paste(_ sender: Any?) {
-        let pasteboard = NSPasteboard.general
-        let text = pasteboard.string(forType: .string) ?? ""
-        if text.isEmpty,
-           let image = pasteboard.readObjects(forClasses: [NSImage.self], options: nil)?.first as? NSImage,
-           onPasteImage?(image) == true {
+    override func copy(_ sender: Any?) {
+        let sel = selectedRange()
+        guard sel.length > 0, let storage = textStorage else {
+            super.copy(sender)
             return
         }
+        let substring = storage.attributedSubstring(from: sel)
+        let segments = Self.segments(from: substring)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if let payload = Self.archive(segments: segments) {
+            pb.setData(payload, forType: .qwRichContent)
+        }
+        let plain = segments.compactMap { seg -> String? in
+            if case .text(let s, _) = seg { return s }
+            return nil
+        }.joined()
+        if !plain.isEmpty { pb.setString(plain, forType: .string) }
+        if let rtf = Self.rtfData(from: substring) {
+            pb.setData(rtf, forType: .rtf)
+        }
+    }
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+
+        // 1) 本应用内复制的图文：保留段落样式与图片缩放 / 对齐。
+        if let data = pb.data(forType: .qwRichContent),
+           let segments = Self.unarchive(segmentsFrom: data),
+           !segments.isEmpty,
+           onPasteRichSegments?(segments) == true { return }
+
+        // 2) 剪贴板图片（截图、复制的图片）：即使同时带有文本（URL / 文件名）也按图片粘贴。
+        if let (data, ext) = Self.clipboardImage() {
+            if onPasteImageData?(data, ext) == true { return }
+            if let image = NSImage(data: data), onPasteImage?(image) == true { return }
+        }
+
+        // 3) 访达中复制的图片文件。
+        if let url = Self.clipboardImageFileURL(), onPasteImageFile?(url) == true { return }
+
+        // 4) 外部富文本（RTF / HTML）中的图片：连同文字一起粘贴。
+        if let attributed = Self.richTextFromClipboard() {
+            let segments = Self.segments(from: attributed)
+            if segments.contains(where: { if case .image = $0 { return true }; return false }),
+               onPasteRichSegments?(segments) == true { return }
+        }
+
+        // 5) 普通纯文本。
+        let text = pb.string(forType: .string) ?? ""
         guard !text.isEmpty else { return }
         insertText(text, replacementRange: selectedRange())
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
-        paste(sender)
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        guard !text.isEmpty else { return }
+        insertText(text, replacementRange: selectedRange())
+    }
+
+    // MARK: - Pasteboard helpers
+
+    private struct QWPasteboardPayload: Codable {
+        struct Segment: Codable {
+            let kind: String
+            let text: String?
+            let style: String?
+            let data: String?
+            let ext: String?
+            let scale: Double?
+            let alignment: String?
+        }
+        let segments: [Segment]
+    }
+
+    static func segments(from attributed: NSAttributedString) -> [QWPasteSegment] {
+        let ns = attributed.string as NSString
+        guard ns.length > 0 else { return [] }
+        let paraRanges = AttributedCodec.paragraphRanges(in: ns, range: NSRange(location: 0, length: ns.length))
+        var result: [QWPasteSegment] = []
+        for para in paraRanges {
+            let attrs = attributed.attributes(at: para.location, effectiveRange: nil)
+            let style = AttributedCodec.style(from: attrs)
+            let alignment = AttributedCodec.alignment(from: attrs)
+            var cursor = para.location
+            attributed.enumerateAttribute(.attachment, in: para, options: []) { value, range, _ in
+                guard let attachment = value as? NSTextAttachment else { return }
+                if range.location > cursor {
+                    let before = ns.substring(with: NSRange(location: cursor, length: range.location - cursor))
+                    if !before.isEmpty { result.append(.text(before, style)) }
+                }
+                if let image = attachmentImageData(attachment) {
+                    let qwRef = attachment as? QWImageAttachment
+                    let keepAlignment = qwRef != nil ? (alignment ?? .center) : nil
+                    result.append(.image(data: image.data, ext: image.ext, scale: qwRef?.ref.scale, alignment: keepAlignment))
+                } else {
+                    let fallback = ns.substring(with: range)
+                    if !fallback.isEmpty { result.append(.text(fallback, style)) }
+                }
+                cursor = range.upperBound
+            }
+            if cursor < para.upperBound {
+                let tail = ns.substring(with: NSRange(location: cursor, length: para.upperBound - cursor))
+                if !tail.isEmpty { result.append(.text(tail, style)) }
+            }
+        }
+        return result
+    }
+
+    private static func archive(segments: [QWPasteSegment]) -> Data? {
+        let encoded: [QWPasteboardPayload.Segment] = segments.compactMap { seg in
+            switch seg {
+            case .text(let text, let style):
+                return QWPasteboardPayload.Segment(kind: "text", text: text, style: style.rawValue,
+                                                   data: nil, ext: nil, scale: nil, alignment: nil)
+            case .image(let data, let ext, let scale, let alignment):
+                return QWPasteboardPayload.Segment(kind: "image", text: nil, style: nil,
+                                                   data: data.base64EncodedString(), ext: ext,
+                                                   scale: scale, alignment: alignment?.rawValue)
+            }
+        }
+        return try? JSONEncoder().encode(QWPasteboardPayload(segments: encoded))
+    }
+
+    private static func unarchive(segmentsFrom data: Data) -> [QWPasteSegment]? {
+        guard let payload = try? JSONDecoder().decode(QWPasteboardPayload.self, from: data) else { return nil }
+        return payload.segments.compactMap { seg in
+            if seg.kind == "text", let text = seg.text {
+                return .text(text, seg.style.flatMap(ParagraphStyle.init(rawValue:)) ?? .body)
+            }
+            if seg.kind == "image", let base64 = seg.data, let raw = Data(base64Encoded: base64) {
+                return .image(data: raw, ext: seg.ext ?? "png", scale: seg.scale,
+                              alignment: seg.alignment.flatMap(ParagraphAlignment.init(rawValue:)))
+            }
+            return nil
+        }
+    }
+
+    private static func attachmentImageData(_ attachment: NSTextAttachment) -> (data: Data, ext: String)? {
+        if let qw = attachment as? QWImageAttachment, let image = qw.image, let png = pngData(of: image) {
+            let ext = (qw.ref.filename as NSString).pathExtension.lowercased()
+            return (png, ext.isEmpty ? "png" : ext)
+        }
+        if let data = attachment.fileWrapper?.regularFileContents, NSImage(data: data) != nil {
+            return (data, imageExt(from: data))
+        }
+        if let image = attachment.image, let png = pngData(of: image) {
+            return (png, "png")
+        }
+        return nil
+    }
+
+    private static func pngData(of image: NSImage) -> Data? {
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    private static func imageExt(from data: Data) -> String {
+        let bytes = [UInt8](data.prefix(4))
+        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "png" }
+        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
+        if bytes.starts(with: [0x47, 0x49, 0x46, 0x38]) { return "gif" }
+        if bytes.starts(with: [0x42, 0x4D]) { return "bmp" }
+        return "png"
+    }
+
+    private static func clipboardImage() -> (Data, String)? {
+        let pb = NSPasteboard.general
+        let candidates: [(NSPasteboard.PasteboardType, String)] = [
+            (.png, "png"), (.jpeg, "jpg"), (.tiff, "tiff"), (.gif, "gif"),
+            (.bmp, "bmp"), (.heic, "heic"),
+        ]
+        for (type, ext) in candidates {
+            if let data = pb.data(forType: type), !data.isEmpty, NSImage(data: data) != nil {
+                return (data, ext)
+            }
+        }
+        if let objects = pb.readObjects(forClasses: [NSImage.self], options: nil),
+           let image = objects.first as? NSImage,
+           let data = pngData(of: image) {
+            return (data, "png")
+        }
+        return nil
+    }
+
+    private static func clipboardImageFileURL() -> URL? {
+        guard let path = NSPasteboard.general.string(forType: .fileURL),
+              let url = URL(string: path), url.isFileURL,
+              let data = try? Data(contentsOf: url), NSImage(data: data) != nil else { return nil }
+        return url
+    }
+
+    private static func richTextFromClipboard() -> NSAttributedString? {
+        let pb = NSPasteboard.general
+        if let data = pb.data(forType: .rtf), let attr = NSAttributedString(rtf: data, documentAttributes: nil) {
+            return attr
+        }
+        if let data = pb.data(forType: .html), let attr = NSAttributedString(html: data, documentAttributes: nil) {
+            return attr
+        }
+        return nil
+    }
+
+    /// 生成可供其他应用读取的 RTF：把自定义附件换成标准 NSTextAttachment 内嵌 PNG。
+    private static func rtfData(from attributed: NSAttributedString) -> Data? {
+        let ns = attributed.string as NSString
+        let copied = NSMutableAttributedString(attributedString: attributed)
+        copied.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ns.length), options: []) { value, range, _ in
+            guard let attachment = value as? NSTextAttachment,
+                  let image = attachmentImageData(attachment),
+                  let nsImage = NSImage(data: image.data) else { return }
+            let standard = NSTextAttachment(fileWrapper: FileWrapper(regularFileWithContents: image.data))
+            standard.image = nsImage
+            if let qw = attachment as? QWImageAttachment {
+                standard.bounds = NSRect(origin: .zero, size: NSSize(width: qw.ref.displayWidth, height: qw.ref.displayHeight))
+            } else {
+                standard.bounds = NSRect(origin: .zero, size: nsImage.size)
+            }
+            copied.addAttribute(.attachment, value: standard, range: range)
+        }
+        return copied.rtf(from: NSRange(location: 0, length: copied.length), documentAttributes: [:])
     }
 
     // MARK: - Typewriter scrolling

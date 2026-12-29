@@ -376,7 +376,7 @@ struct AICopilotTests {
         #expect(model.resolveImages(model.composerContext).count == 1)
 
         // 资料作为可引用材料。
-        let note = Note(id: "n1", kind: .reading, title: "", book: "深度工作", author: "纽波特", page: "12", excerpt: "专注是一种需要训练的能力。")
+        let note = Note(id: "n1", title: "深度工作", body: "专注是一种需要训练的能力。")
         model.notes = [note]
         model.addNoteContext(noteID: "n1")
         let noteItem = try #require(model.composerContext.first(where: { $0.kind == .note }))
@@ -536,7 +536,7 @@ struct AICopilotTests {
         h.controller.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"], settings: Self.settings, theme: Self.theme)
         let length = (h.textView.string as NSString).length
         h.textView.setSelectedRange(NSRange(location: length, length: 0))
-        let note = Note(id: "n1", kind: .reading, book: "深度工作", author: "纽波特", page: "12")
+        let note = Note(id: "n1", title: "深度工作")
         let generated = "注意力是写作的货币，见{{cite:n1}}。\n\n第二段随后的展开。"
 
         let inserted = h.controller.insertGeneratedText(generated, notesByID: ["n1": note])
@@ -545,7 +545,7 @@ struct AICopilotTests {
         #expect(merged.paragraphs.count == 3)
         #expect(merged.paragraphs[0].paragraph.text == "第一段原文。")
         #expect(merged.paragraphs[1].paragraph.style == .body)
-        #expect(merged.paragraphs[1].paragraph.text == "注意力是写作的货币，见〔《深度工作》p.12〕。")
+        #expect(merged.paragraphs[1].paragraph.text == "注意力是写作的货币，见〔《深度工作》〕。")
         #expect(merged.paragraphs[1].paragraph.citations.first?.noteID == "n1")
         #expect(merged.paragraphs[2].paragraph.text == "第二段随后的展开。")
         #expect(merged.paragraphs.allSatisfy { $0.sectionID == "s1" })
@@ -637,14 +637,98 @@ struct AICopilotTests {
         #expect(model.composerContext.count == 1)
     }
 
+    @Test func customAndImportedSkillsPersistSelectAndDelete() throws {
+        let host = makeTempHost()
+        defer { host.cleanup() }
+        let model = host.model
+
+        #expect(model.allSkills.count == AISkillCatalog.builtIn.count)
+        let created = try #require(model.addCustomSkill(name: "我的技能", summary: "说明", instruction: "只整理，不续写。"))
+        #expect(model.activeSkillID == created.id)
+        #expect(model.activeSkill?.name == "我的技能")
+        #expect(SettingsStore(url: LibraryLayout.librarySettingsURL(host.root)).load().customSkills.map(\.name) == ["我的技能"])
+
+        // 导入外部技能 JSON：保留名称与指令，忽略外部尝试伪装成内置技能的 id。
+        let file = host.root.appendingPathComponent("external.qwskill")
+        let json = """
+        {"id":"builtin.organize-excerpts","name":"外部导入","summary":"外部","instruction":"保持原文，不续写。","symbol":"book"}
+        """
+        try Data(json.utf8).write(to: file)
+        let imported = try #require(model.importSkill(from: file))
+        #expect(imported.name == "外部导入")
+        #expect(imported.isBuiltin == false)
+        #expect(imported.id != AISkillCatalog.excerptSkillID)
+        #expect(imported.id.hasPrefix("skill"))
+        #expect(model.activeSkillID == imported.id)
+        #expect(model.allSkills.contains(where: { $0.id == imported.id }))
+
+        // 无效文件不改变技能列表。
+        let bad = host.root.appendingPathComponent("bad.json")
+        try Data("{\"name\":\"缺少指令\"}".utf8).write(to: bad)
+        #expect(model.importSkill(from: bad) == nil)
+        #expect(model.allSkills.count == AISkillCatalog.builtIn.count + 2)
+        #expect(model.aiNotice != nil)
+
+        model.setActiveSkill(id: AISkillCatalog.excerptSkillID)
+        #expect(model.activeSkill?.id == AISkillCatalog.excerptSkillID)
+        model.deleteCustomSkill(id: imported.id)
+        #expect(!model.allSkills.contains(where: { $0.id == imported.id }))
+        // 删除当前技能会清空选择。
+        model.setActiveSkill(id: created.id)
+        model.deleteCustomSkill(id: created.id)
+        #expect(model.activeSkillID == nil)
+    }
+
+    @Test func excerptSkillProducesReplaceSuggestionFromSelection() async throws {
+        let host = makeTempHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.addChatProfile(presetID: ChatPreset.ollamaID, model: "mock-model")
+        let provider = MockChatProvider(responses: [["• 第一条整理后的摘录。\n• 第二条整理后的摘录。"]])
+        model.chatProviderOverride = provider
+
+        let h = makeEditorHarness(controller: model.editor)
+        let original = "第一条 整理后的摘录，\n第二条整理后的摘录"
+        let doc = RichDoc(paragraphs: [Paragraph(id: "p1", style: .body, text: original)])
+        model.editor.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"], settings: Self.settings, theme: Self.theme)
+        h.textView.setSelectedRange(NSRange(location: 0, length: (original as NSString).length))
+
+        model.setActiveSkill(id: AISkillCatalog.excerptSkillID)
+        model.sendChat("")
+        let finished = await waitUntil { !model.isStreamingAI && model.messages.count >= 2 }
+        #expect(finished)
+        #expect(model.activeSkillID == nil)
+
+        let assistant = try #require(model.messages.last)
+        let suggestion = try #require(assistant.suggestion)
+        #expect(suggestion.action == .skill)
+        #expect(suggestion.title == "整理读书摘录")
+        #expect(suggestion.skillID == AISkillCatalog.excerptSkillID)
+        #expect(suggestion.originalText == original)
+        #expect(suggestion.replacement == "• 第一条整理后的摘录。\n• 第二条整理后的摘录。")
+        #expect(assistant.action == .skill)
+
+        let prompts = provider.recordedPrompts()
+        #expect(prompts.count == 1)
+        #expect(prompts[0].contains("整理读书摘录"))
+        #expect(prompts[0].contains("请使用技能「整理读书摘录」"))
+        #expect(prompts[0].contains("目标段落"))
+
+        model.acceptSuggestion(messageID: assistant.id)
+        let merged = try #require(model.editor.currentMerged())
+        let text = merged.paragraphs.map { $0.paragraph.text }.joined(separator: "\n")
+        #expect(text.contains("• 第一条整理后的摘录。"))
+        #expect(text.contains("第二条整理后的摘录"))
+    }
+
     @Test func focusModeWorksInResearchWorkspace() throws {
         let host = makeTempHost()
         defer { host.cleanup() }
         let model = host.model
 
         _ = model.createWork(name: "资料专注测试")
-        let project = try model.researchStore.createProject(name: "资料项目")
-        let saved = try model.researchStore.save(Note(kind: .daily, project: project.id, title: "专注资料"))
+        let project = try model.researchStore.loadLibrary()
+        let saved = try model.researchStore.save(Note(title: "专注资料", project: project.id, folder: "日常笔记"))
         model.refreshNotesFromDisk()
         model.openNote(id: saved.id)
 

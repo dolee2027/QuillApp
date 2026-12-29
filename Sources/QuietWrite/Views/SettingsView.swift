@@ -20,6 +20,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case appearance
     case language
     case chat
+    case skills
     case ollama
     case embedding
     case index
@@ -33,6 +34,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return L("外观与排版")
         case .language: return L("语言")
         case .chat: return L("AI 写作模型")
+        case .skills: return L("AI 技能")
         case .ollama: return L("Ollama 本地模型")
         case .embedding: return L("嵌入与检索")
         case .index: return L("资料索引")
@@ -46,6 +48,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "textformat.size"
         case .language: return "globe"
         case .chat: return "sparkles"
+        case .skills: return "wand.and.stars"
         case .ollama: return "server.rack"
         case .embedding: return "magnifyingglass.circle"
         case .index: return "internaldrive"
@@ -77,6 +80,7 @@ struct SettingsView: View {
     @State private var embedKey = ""
     @State private var customModelName = ""
     @State private var didLoad = false
+    @State private var showNewSkillSheet = false
 
     private struct EmbeddingPreset {
         let name: String
@@ -116,6 +120,7 @@ struct SettingsView: View {
                         case .appearance: appearanceSection
                         case .language: languageSection
                         case .chat: chatSection
+                        case .skills: skillsSection
                         case .ollama: ollamaSection
                         case .embedding: embeddingSection
                         case .index: indexSection
@@ -132,7 +137,19 @@ struct SettingsView: View {
         .frame(width: 780, height: 660)
         .background(model.theme.windowBackground)
         .preferredColorScheme(model.theme.colorScheme)
+        .sheet(isPresented: $showNewSkillSheet) {
+            AISkillEditorSheet(onSave: { name, summary, instruction in
+                model.addCustomSkill(name: name, summary: summary, instruction: instruction) != nil
+            }, onCancel: {
+                showNewSkillSheet = false
+            })
+            .environmentObject(model)
+        }
         .task {
+            if let requested = model.requestedSettingsPage {
+                selectedPage = requested
+                model.requestedSettingsPage = nil
+            }
             loadModelFieldsIfNeeded()
             if let active = model.settings.activeChatProfile ?? model.settings.chatProfiles.first {
                 loadProfileIntoEditor(active)
@@ -333,6 +350,89 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             profilesListSection
             profileEditorSection
+        }
+    }
+
+    private var skillsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SettingsSection(title: L("AI 技能"),
+                            subtitle: L("在 AI 输入栏的 + → 技能 中选择使用。内置技能开箱可用；自定义技能保存在本机设置里。")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(model.allSkills) { skill in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: skill.symbolName)
+                                .font(.system(size: 12))
+                                .foregroundColor(model.theme.accent)
+                                .frame(width: 16)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(skill.displayName)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundColor(model.theme.text)
+                                    if skill.isBuiltin {
+                                        Text(L("内置"))
+                                            .font(.system(size: 10))
+                                            .foregroundColor(model.theme.secondaryText)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(model.theme.chipFill))
+                                    }
+                                }
+                                if !skill.displaySummary.isEmpty {
+                                    Text(skill.displaySummary)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(model.theme.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if !skill.isBuiltin {
+                                SmallActionButton(title: L("删除")) {
+                                    model.deleteCustomSkill(id: skill.id)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground.opacity(0.5)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.theme.hairline, lineWidth: 1))
+                    }
+                    HStack(spacing: 8) {
+                        SmallActionButton(title: L("新建技能…"), prominent: true) {
+                            showNewSkillSheet = true
+                        }
+                        SmallActionButton(title: L("导入技能文件…")) {
+                            model.importSkillFileFromPanel()
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            SettingsSection(title: L("外部技能文件"),
+                            subtitle: L("导入 JSON 格式的技能文件（扩展名 .json 或 .qwskill）。至少包含 name 与 instruction（也可以写 prompt），id、summary、symbol 可选。")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("示例："))
+                    Text("""
+                    {
+                      "name": "整理读书摘录",
+                      "summary": "把电子书摘录整理成清晰条目",
+                      "instruction": "只整理「目标段落」中已有的文字，修正错字、接上断句、清理多余符号，按条目输出；不得续写或添加原文没有的内容。",
+                      "symbol": "text.quote"
+                    }
+                    """)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundColor(model.theme.text)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.theme.hairline, lineWidth: 1))
+                }
+                .font(.system(size: 11.5))
+                .foregroundColor(model.theme.secondaryText)
+            }
         }
     }
 
@@ -1020,7 +1120,7 @@ struct SettingsView: View {
                           subtitle: L("保存正文、调整大纲或资料后自动增量更新；内容未变的文件不会重写。"),
                           isOn: projectionBinding(\.enabled))
                 toggleRow(L("同时投影资料区"),
-                          subtitle: L("资料按资料项目与文件夹输出为 .md。"),
+                          subtitle: L("资料按资料库与文件夹输出为 .md。"),
                           isOn: projectionBinding(\.includeResearch))
                 toggleRow(L("每份文件开头加一级标题"),
                           isOn: projectionBinding(\.includeTitle))

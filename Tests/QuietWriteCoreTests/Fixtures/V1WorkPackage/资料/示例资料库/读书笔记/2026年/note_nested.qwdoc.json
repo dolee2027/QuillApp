@@ -1,0 +1,23 @@
+{
+  "paragraphs": [
+    {
+      "id": "p_fixture_0",
+      "runs": [
+        {
+          "text": "嵌套资料标题"
+        }
+      ],
+      "style": "body"
+    },
+    {
+      "id": "p_fixture_1",
+      "runs": [
+        {
+          "text": "第二段"
+        }
+      ],
+      "style": "body"
+    }
+  ],
+  "schemaVersion": 1
+}

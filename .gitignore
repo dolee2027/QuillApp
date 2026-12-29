@@ -12,6 +12,9 @@ run.log
 .DS_Store
 *.swp
 *~
+问题.md
+/image.png
+/image-1.png
 
 # 本地配置与密钥（不要提交）
 .env

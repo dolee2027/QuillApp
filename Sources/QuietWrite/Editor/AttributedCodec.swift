@@ -65,9 +65,56 @@ enum AttributedCodec {
     }
 
     static func loadImage(ref: ImageRef, assetsDir: URL?) -> NSImage? {
-        guard let assetsDir else { return nil }
-        let url = assetsDir.appendingPathComponent(ref.filename)
+        guard let url = resolveImageURL(ref: ref, assetsDir: assetsDir) else { return nil }
         return ImageThumbnailCache.shared.image(at: url)
+    }
+
+    /// 定位图片文件：优先当前库 `assets/`，找不到时从旧 `.assets/`、同工程其他资料库
+    /// 以及迁移备份中找回并复制回当前库，修复历史双资料库导致的图片错放。
+    static func resolveImageURL(ref: ImageRef, assetsDir: URL?) -> URL? {
+        guard let assetsDir else { return nil }
+        let fm = FileManager.default
+        let name = (ref.filename as NSString).lastPathComponent
+        guard !name.isEmpty else { return nil }
+        let primary = assetsDir.appendingPathComponent(name)
+        if fm.fileExists(atPath: primary.path) { return primary }
+
+        var candidates: [URL] = []
+        let libraryDir = assetsDir.deletingLastPathComponent()
+        candidates.append(libraryDir.appendingPathComponent(".assets", isDirectory: true).appendingPathComponent(name))
+        let researchDir = libraryDir.deletingLastPathComponent()
+        if let libs = try? fm.contentsOfDirectory(at: researchDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for lib in libs where lib.standardizedFileURL != libraryDir.standardizedFileURL {
+                candidates.append(lib.appendingPathComponent("assets", isDirectory: true).appendingPathComponent(name))
+                candidates.append(lib.appendingPathComponent(".assets", isDirectory: true).appendingPathComponent(name))
+            }
+        }
+        let workRoot = researchDir.deletingLastPathComponent()
+        let hiddenRoots = [
+            workRoot.appendingPathComponent(".quietwrite", isDirectory: true),
+            workRoot.deletingLastPathComponent().appendingPathComponent(".quietwrite", isDirectory: true),
+        ]
+        for hidden in hiddenRoots {
+            let migrations = hidden.appendingPathComponent("migrations", isDirectory: true)
+            guard fm.fileExists(atPath: migrations.path) else { continue }
+            // 备份里的旧图片可能位于隐藏的 `.assets/` 中，不能跳过隐藏目录。
+            if let enumerator = fm.enumerator(at: migrations, includingPropertiesForKeys: nil) {
+                for case let url as URL in enumerator where url.lastPathComponent == name {
+                    candidates.append(url)
+                    break
+                }
+            }
+        }
+        for candidate in candidates where fm.fileExists(atPath: candidate.path) {
+            do {
+                try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+                try fm.copyItem(at: candidate, to: primary)
+                return primary
+            } catch {
+                if fm.fileExists(atPath: primary.path) { return primary }
+            }
+        }
+        return nil
     }
 
     /// 兼容旧数据：早期把像素直接记成 `naturalWidth`；按文件 DPI 换算为文档点数，
@@ -244,7 +291,7 @@ enum AttributedCodec {
         }
     }
 
-    static func build(merged: MergedDoc, settings: AppSettings, theme: AppTheme, assetsDir: URL? = nil, volumeLabels: [String: String] = [:]) -> NSAttributedString {
+    static func build(merged: MergedDoc, settings: AppSettings, theme: AppTheme, assetsDir: URL? = nil, volumeLabels: [String: String] = [:], maxColumnWidth: CGFloat? = nil) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let paragraphs = merged.paragraphs
         let typo = EditorTypography(settings: settings)
@@ -283,7 +330,12 @@ enum AttributedCodec {
                 if isVolumeBoundary { addVolumeSpacing(to: &baseAttrs, settings: settings) }
                 let image = normalizedImageRef(image, assetsDir: assetsDir)
                 let nsImage = loadImage(ref: image, assetsDir: assetsDir)
-                let attachment = QWImageAttachment(ref: image, image: nsImage)
+                var displaySize: NSSize? = nil
+                if let maxColumnWidth, maxColumnWidth > 0 {
+                    let fittedScale = min(image.scale, max(0.02, maxColumnWidth / max(1, image.naturalWidth)))
+                    displaySize = NSSize(width: image.naturalWidth * fittedScale, height: image.naturalHeight * fittedScale)
+                }
+                let attachment = QWImageAttachment(ref: image, image: nsImage, displaySize: displaySize)
                 var attrs = baseAttrs
                 attrs[.attachment] = attachment
                 result.append(NSAttributedString(string: "\u{FFFC}", attributes: attrs))

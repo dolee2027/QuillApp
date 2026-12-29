@@ -582,7 +582,7 @@ struct AIMessageRow: View {
         } else if message.action?.isRewrite == true {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text(message.action == .continueWriting ? L("正在顺着当前段落往下写…") : L("正在根据上下文改写…"))
+                Text(message.action == .skill ? L("正在执行技能…") : (message.action == .continueWriting ? L("正在顺着当前段落往下写…") : L("正在根据上下文改写…")))
                     .font(.system(size: 12))
                     .foregroundColor(model.theme.secondaryText)
             }

@@ -68,6 +68,7 @@ extension String {
     }
 }
 
+/// 新建资料菜单用的分类：不再写入真源文件，图标由资料所在的文件夹推导（默认文件夹「读书笔记 / 日常笔记 / 收录」）。
 public enum NoteKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case reading = "reading_note"
     case daily = "daily_note"
@@ -107,72 +108,72 @@ public enum NoteKind: String, Codable, CaseIterable, Sendable, Identifiable {
         default: return .reading
         }
     }
+
+    /// 资料类型不再落盘：由所在文件夹的第一级名称推导（自定义文件夹按读书笔记处理）。
+    public static func infer(fromFolder folder: String) -> NoteKind {
+        let first = folder.split(separator: "/").first.map(String.init) ?? ""
+        if first == "日常笔记" { return .daily }
+        if first == "收录" { return .clip }
+        return .reading
+    }
 }
 
+/// 资料条目（v2）：作者只维护**一个标题 + 一段自由书写的正文**。
+/// 真源是 `资料/<资料库>/sections/<id>.qwdoc.json`（`ResearchDocumentFile`），结构（文件夹层级、顺序、创建时间）在 `outline.json`。
 public struct Note: Codable, Equatable, Identifiable, Sendable {
     public var id: String
-    public var kind: NoteKind
-    /// 所属资料项目 ID（资料区里的项目，保存在 Research/<project>/ 下）。
-    public var project: String
-    /// 在资料项目内的文件夹路径（相对路径，如 "读书笔记" 或 "随学笔记/综合学习"；空字符串表示项目根目录）。
-    public var folder: String
-    /// 日常笔记 / 收录的标题；读书笔记用 `book` 作为标题。
+    /// 作者面对的唯一标题字段；留空时取正文第一行。
     public var title: String
-    public var book: String
-    public var author: String
-    public var page: String
-    /// 收录的来源 / 出处（书名、网址、公众号等）。
-    public var source: String
-    public var tags: [String]
+    /// 所属资料库 ID。
+    public var project: String
+    /// 所在文件夹路径（相对路径，如 "读书笔记" 或 "随学笔记/综合学习"；空字符串表示资料库根）。
+    public var folder: String
     public var createdAt: Date
-    public var excerpt: String
-    public var annotation: String
-    /// 资料正文的富文本真源（保存为同目录 `<id>.qwdoc.json`）；旧资料为 nil，首次打开时由纯文本转换。
+    /// 资料正文的富文本真源。
     public var doc: RichDoc?
 
     public init(id: String = IDGen.new("note"),
-                kind: NoteKind = .reading,
+                title: String = "",
                 project: String = "",
                 folder: String = "",
-                title: String = "",
-                book: String = "",
-                author: String = "",
-                page: String = "",
-                source: String = "",
-                tags: [String] = [],
                 createdAt: Date = Date(),
-                excerpt: String = "",
-                annotation: String = "",
+                body: String = "",
                 doc: RichDoc? = nil) {
         self.id = id
-        self.kind = kind
+        self.title = title
         self.project = project
         self.folder = folder
-        self.title = title
-        self.book = book
-        self.author = author
-        self.page = page
-        self.source = source
-        self.tags = tags
         self.createdAt = createdAt
-        self.excerpt = excerpt
-        self.annotation = annotation
-        self.doc = doc
+        if let doc {
+            self.doc = doc
+        } else if !body.isEmpty {
+            self.doc = RichDoc.fromPlainText(body)
+        } else {
+            self.doc = nil
+        }
     }
 
-    /// 列表与引用里显示的标题。
+    /// 自由正文（纯文本）。正文真源是 `doc`，这里只是派生视图。
+    public var bodyText: String {
+        doc?.plainText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// 兼容旧调用方的只读派生：正文整体即摘录，不再有单独的批注字段。
+    public var excerpt: String { bodyText }
+    public var annotation: String { "" }
+
+    /// 资料类型由文件夹决定（默认文件夹 → 对应类型）。
+    public var kind: NoteKind { NoteKind.infer(fromFolder: folder) }
+
+    /// 列表与引用里显示的标题：标题为空时取正文第一行，仍为空则显示占位符。
     public var displayTitle: String {
-        switch kind {
-        case .reading:
-            let trimmed = book.trimmedForNote
-            return trimmed.isEmpty ? L("未命名书目") : trimmed
-        case .daily:
-            let trimmed = title.trimmedForNote
-            return trimmed.isEmpty ? L("未命名日常") : trimmed
-        case .clip:
-            let trimmed = title.trimmedForNote
-            return trimmed.isEmpty ? L("未命名收录") : trimmed
-        }
+        let trimmed = title.trimmedForNote
+        if !trimmed.isEmpty { return trimmed }
+        let firstLine = bodyText.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? ""
+        if !firstLine.isEmpty { return String(firstLine.prefix(80)) }
+        return L("未命名资料")
     }
 
     public var dateLabel: String {
@@ -186,45 +187,19 @@ public struct Note: Codable, Equatable, Identifiable, Sendable {
         return formatter.string(from: createdAt)
     }
 
-    /// 列表里的副标题前缀：作者 / 来源 / 日期。
-    public var displayByline: String {
-        switch kind {
-        case .reading:
-            let trimmed = author.trimmedForNote
-            return trimmed.isEmpty ? L("佚名") : trimmed
-        case .daily:
-            return dateLabel
-        case .clip:
-            let trimmed = source.trimmedForNote
-            return trimmed.isEmpty ? L("未注明来源") : trimmed
-        }
-    }
+    /// 列表里的副标题：资料不再有预设属性，统一显示创建日期。
+    public var displayByline: String { dateLabel }
 
     /// 供 AI 上下文与材料卡片使用的出处说明。
     public var referenceByline: String {
-        switch kind {
-        case .daily:
-            return "日常笔记"
-        case .reading, .clip:
-            return displayByline
-        }
+        kind == .daily ? L("日常笔记") : ""
     }
 
-    public var referencePage: String {
-        kind == .reading ? page.trimmedForNote : ""
-    }
-
-    /// 沉浸式笔记编辑区里展示的连续正文：摘录 / 收录内容与心得合在一起，不再分段填空。
-    public var bodyText: String {
-        if annotation.isEmpty { return excerpt }
-        if excerpt.isEmpty { return annotation }
-        return excerpt + "\n\n" + annotation
-    }
+    public var referencePage: String { "" }
 
     /// 列表第二行的预览：正文第一行非空内容。
     public var previewText: String {
-        let candidate = excerpt.trimmedForNote.isEmpty ? annotation : excerpt
-        for line in candidate.components(separatedBy: .newlines) {
+        for line in bodyText.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty { return trimmed }
         }
@@ -232,8 +207,7 @@ public struct Note: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var searchableText: String {
-        [displayTitle, title, book, author, source, page, excerpt, annotation, tags.joined(separator: " ")]
-            .joined(separator: "\n")
+        [displayTitle, bodyText, folder].joined(separator: "\n")
     }
 
     private var wrappedTitle: String {
@@ -241,76 +215,43 @@ public struct Note: Codable, Equatable, Identifiable, Sendable {
         return t.hasPrefix("《") ? t : "《\(t)》"
     }
 
-    /// Inline citation text shown in the draft, e.g. 〔《书名》p.87〕 / 〔《标题》·来源〕.
-    public var citationLabel: String {
-        let p = referencePage
-        if !p.isEmpty { return "〔\(wrappedTitle)p.\(p)〕" }
-        switch kind {
-        case .reading:
-            return "〔\(wrappedTitle)〕"
-        case .daily:
-            return "〔\(wrappedTitle)·\(dateLabel)〕"
-        case .clip:
-            let s = source.trimmedForNote
-            return s.isEmpty ? "〔\(wrappedTitle)〕" : "〔\(wrappedTitle)·\(s)〕"
-        }
-    }
+    /// 正文中的引用标签，如 〔《深度工作》〕。
+    public var citationLabel: String { "〔\(wrappedTitle)〕" }
 
     /// Single-line reference used by AI context and cards.
-    public var sourceLine: String {
-        let base = "\(wrappedTitle)\(referenceByline)"
-        let p = referencePage
-        return p.isEmpty ? base : "\(base)，p.\(p)"
-    }
+    public var sourceLine: String { wrappedTitle }
 
+    /// 旧版 `.md` 兼容序列化（仅用于旧数据迁移与回收站兼容，v2 真源不再写 `.md`）。
     public func toMarkdown() -> String {
         let iso = ISO8601DateFormatter().string(from: createdAt)
-        let tagJSON = (try? JSONEncoder().encode(tags)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        // 不再按「摘录 / 批注」拆分：资料正文统一是一块连续书写内容，Markdown 只作检索与兼容派生。
         let body = """
         ## 正文
 
-        \(bodyText.trimmingCharacters(in: .newlines))
+        \(bodyText)
         """
         let fields: [(String, String)] = [
             ("id", id),
-            ("type", kind.rawValue),
-            ("project", project),
-            ("folder", folder),
-            ("title", title),
-            ("book", book),
-            ("author", author),
-            ("page", page),
-            ("source", source),
+            ("title", displayTitle),
             ("created", iso),
-            ("tags", tagJSON),
         ]
         return Frontmatter.serialize(fields: fields, body: body)
     }
 
+    /// 解析旧版 `.md` 资料文件（迁移 / 旧回收站恢复用）。
     public static func parseMarkdown(_ text: String) -> Note? {
         guard let (fields, body) = Frontmatter.parse(text) else { return nil }
         guard let id = fields["id"], !id.isEmpty else { return nil }
         let iso = fields["created"] ?? ""
         let date = ISO8601DateFormatter().date(from: iso) ?? Date(timeIntervalSince1970: 0)
-        var tags: [String] = []
-        if let raw = fields["tags"], let data = raw.data(using: .utf8), let decoded = try? JSONDecoder().decode([String].self, from: data) {
-            tags = decoded
-        }
         let sections = splitSections(body)
+        let rawBody = sections[L("正文")] ?? sections[L("摘录")] ?? sections[L("收录内容")] ?? ""
+        let title = (fields["title"] ?? "").trimmedForNote.isEmpty ? (fields["book"] ?? "").trimmedForNote : (fields["title"] ?? "").trimmedForNote
         return Note(id: id,
-                    kind: NoteKind.parse(fields["type"] ?? "reading_note"),
+                    title: title,
                     project: fields["project"] ?? "",
                     folder: fields["folder"] ?? "",
-                    title: fields["title"] ?? "",
-                    book: fields["book"] ?? "",
-                    author: fields["author"] ?? "",
-                    page: fields["page"] ?? "",
-                    source: fields["source"] ?? "",
-                    tags: tags,
                     createdAt: date,
-                    excerpt: sections[L("摘录")] ?? sections[L("正文")] ?? sections[L("收录内容")] ?? "",
-                    annotation: sections[L("批注")] ?? sections[L("想法")] ?? "")
+                    body: rawBody)
     }
 
     private static func splitSections(_ body: String) -> [String: String] {
@@ -332,5 +273,29 @@ public struct Note: Codable, Equatable, Identifiable, Sendable {
         }
         flush()
         return result
+    }
+}
+
+/// 资料库 v2 正文真源文件（`sections/<id>.qwdoc.json`）：唯一真源，外层带标题，`doc` 与写作正文同格式。
+///
+/// ```json
+/// { "schemaVersion": 2, "title": "注意力是写作的货币", "doc": { "schemaVersion": 2, "paragraphs": [ ... ] } }
+/// ```
+public struct ResearchDocumentFile: Codable, Equatable, Sendable, AreaVersionedDocument {
+    public var schemaVersion: Int
+    public var title: String
+    public var doc: RichDoc
+
+    public init(schemaVersion: Int = FormatVersion.current, title: String, doc: RichDoc) {
+        self.schemaVersion = schemaVersion
+        self.title = title
+        self.doc = doc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? FormatVersion.current
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        doc = try c.decode(RichDoc.self, forKey: .doc)
     }
 }

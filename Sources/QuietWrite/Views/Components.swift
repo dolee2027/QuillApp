@@ -43,18 +43,39 @@ enum PaneMetrics {
         Swift.min(Swift.max(value, min), Swift.max(min, max))
     }
 
+    /// 侧栏拖动时的上限：给另一侧与中间正文区留出最小空间。
+    static func maxSidebarWidth(available: Double, ai: Double) -> Double {
+        clamp(min(maxSidebarWidth, available - ai - minCenterWidth), min: minSidebarWidth, max: maxSidebarWidth)
+    }
+
+    /// AI 栏拖动时的上限：给侧栏与中间正文区留出最小空间。
+    static func maxAIWidth(available: Double, sidebar: Double) -> Double {
+        clamp(min(maxAIWidth, available - sidebar - minCenterWidth), min: minAIWidth, max: maxAIWidth)
+    }
+
     /// 在给定窗口可用宽度下计算实际显示的侧栏 / AI 栏宽度，保证中间写作区不被挤没。
     static func effective(sidebar: Double, ai: Double, sidebarVisible: Bool, aiVisible: Bool, available: Double) -> (sidebar: Double, ai: Double) {
         var s = sidebarVisible ? clamp(sidebar, min: minSidebarWidth, max: min(maxSidebarWidth, available * 0.35)) : 0
         var a = aiVisible ? clamp(ai, min: minAIWidth, max: min(maxAIWidth, available * 0.5)) : 0
-        let overflow = s + a + minCenterWidth - available
-        if overflow > 0 {
-            let shrinkA = min(max(0, a - (aiVisible ? minAIWidth : 0)), overflow)
-            a -= shrinkA
-            let rest = overflow - shrinkA
-            if rest > 0 {
-                s = max(sidebarVisible ? minSidebarWidth : 0, s - rest)
-            }
+        var overflow = s + a + minCenterWidth - available
+        guard overflow > 0 else { return (s, a) }
+        // 先收窄超出最小宽度的部分（优先 AI 栏，其次侧栏）。
+        let extraA = max(0, a - (aiVisible ? minAIWidth : 0))
+        let cutA = min(extraA, overflow)
+        a -= cutA
+        overflow -= cutA
+        if overflow <= 0 { return (s, a) }
+        let extraS = max(0, s - (sidebarVisible ? minSidebarWidth : 0))
+        let cutS = min(extraS, overflow)
+        s -= cutS
+        overflow -= cutS
+        if overflow <= 0 { return (s, a) }
+        // 窗口连两侧最小宽度都放不下时，按比例继续收窄两侧，保证正文区仍有 minCenterWidth。
+        let total = s + a
+        if total > 0 {
+            let factor = max(0, (total - overflow) / total)
+            s *= factor
+            a *= factor
         }
         return (s, a)
     }

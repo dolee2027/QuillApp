@@ -1,0 +1,14 @@
+{
+  "paragraphs": [
+    {
+      "id": "p_fixture_0",
+      "runs": [
+        {
+          "text": "配对正文（富文本）"
+        }
+      ],
+      "style": "body"
+    }
+  ],
+  "schemaVersion": 1
+}

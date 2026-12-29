@@ -375,6 +375,8 @@ struct AIComposerView: View {
     @State private var isDropTargeted = false
     @State private var voicePulse = false
     @State private var modeMenuOpen = false
+    @State private var plusMenuOpen = false
+    @State private var showNewSkillSheet = false
 
     private struct PopupItem: Identifiable {
         let id: String
@@ -389,6 +391,9 @@ struct AIComposerView: View {
     }
 
     private var placeholderText: String {
+        if let skill = model.activeSkill {
+            return LF("「%@」· 按 Enter 执行，可补充要求…", skill.displayName)
+        }
         switch model.settings.aiMode {
         case .plan: return L("描述写作目标，AI 会先给出可执行计划…")
         case .answerOnly: return L("只问问题、核对资料或让我解释…（@ 提及 · / 命令）")
@@ -413,6 +418,17 @@ struct AIComposerView: View {
         .onAppear { focusToken += 1 }
         .onChange(of: model.currentConversationID) { _, _ in
             focusToken += 1
+        }
+        .sheet(isPresented: $showNewSkillSheet) {
+            AISkillEditorSheet(onSave: { name, summary, instruction in
+                guard model.addCustomSkill(name: name, summary: summary, instruction: instruction) != nil else { return false }
+                focusToken += 1
+                return true
+            }, onCancel: {
+                showNewSkillSheet = false
+                focusToken += 1
+            })
+            .environmentObject(model)
         }
         .onChange(of: voice.isListening) { _, listening in
             if listening {
@@ -644,7 +660,7 @@ struct AIComposerView: View {
             })
         }
         if needle.isEmpty || !needle.hasPrefix("/") {
-            for note in model.notes where matches(note.displayTitle) || matches(note.author) {
+            for note in model.notes where matches(note.displayTitle) || matches(note.bodyText) {
                 if items.count >= 15 { break }
                 let byline = note.referenceByline + (note.referencePage.isEmpty ? "" : " · p.\(note.referencePage)")
                 items.append(PopupItem(id: "ctx-note-\(note.id)",
@@ -750,7 +766,7 @@ struct AIComposerView: View {
     // MARK: Composer card
 
     private var hasContextChips: Bool {
-        !model.composerContext.isEmpty || !model.autoContextChips.isEmpty
+        !model.composerContext.isEmpty || !model.autoContextChips.isEmpty || model.activeSkill != nil
     }
 
     private var composerCard: some View {
@@ -817,6 +833,17 @@ struct AIComposerView: View {
 
     private var contextChips: some View {
         AIFlowLayout(spacing: 5, lineSpacing: 5) {
+            if let skill = model.activeSkill {
+                AIContextChip(symbolName: skill.symbolName,
+                              title: skill.displayName,
+                              subtitle: L("技能"),
+                              isAuto: false,
+                              thumbnailData: nil,
+                              onRemove: {
+                                  model.clearActiveSkill()
+                                  focusToken += 1
+                              })
+            }
             ForEach(model.autoContextChips) { chip in
                 AIContextChip(symbolName: chip.kind.symbolName,
                               title: chip.title,
@@ -881,32 +908,8 @@ struct AIComposerView: View {
     }
 
     private var plusMenu: some View {
-        Menu {
-            Button {
-                focusToken += 1
-                model.importFilesFromComposer()
-            } label: {
-                Label(L("添加文件或图片…"), systemImage: "paperclip")
-            }
-            Button {
-                model.addClipboardContext()
-                focusToken += 1
-            } label: {
-                Label(L("从剪贴板添加"), systemImage: "doc.on.clipboard")
-            }
-            Divider()
-            Button {
-                model.addSelectionContext()
-                focusToken += 1
-            } label: {
-                Label(L("当前选区 / 段落"), systemImage: "text.cursor")
-            }
-            Button {
-                model.addCurrentSectionContext()
-                focusToken += 1
-            } label: {
-                Label(L("当前小节"), systemImage: "doc.text")
-            }
+        Button {
+            plusMenuOpen = true
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 12, weight: .medium))
@@ -914,11 +917,20 @@ struct AIComposerView: View {
                 .frame(width: 24, height: 24)
                 .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.chipFill.opacity(0.75)))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.theme.chipStroke, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 6))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(L("添加上下文：文件、图片、选区、剪贴板"))
+        .buttonStyle(.plain)
+        .help(L("添加上下文或使用技能"))
+        .popover(isPresented: $plusMenuOpen, arrowEdge: .bottom) {
+            AIPlusMenuView(isPresented: $plusMenuOpen,
+                           onRefocus: { focusToken += 1 },
+                           onNewSkill: {
+                               DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                   showNewSkillSheet = true
+                               }
+                           })
+                .environmentObject(model)
+        }
     }
 
     private var modeMenu: some View {
@@ -1008,7 +1020,7 @@ struct AIComposerView: View {
                 .help(L("停止生成（Esc）"))
                 .accessibilityLabel(L("停止生成"))
             } else {
-                let disabled = trimmedText.isEmpty
+                let disabled = trimmedText.isEmpty && model.activeSkill == nil
                 Button {
                     submit()
                 } label: {
@@ -1052,7 +1064,7 @@ struct AIComposerView: View {
         modeMenuOpen = false
         if voice.isBusy { voice.cancel() }
         var trimmed = trimmedText
-        guard !trimmed.isEmpty, !model.isStreamingAI else { return }
+        guard !trimmed.isEmpty || model.activeSkill != nil, !model.isStreamingAI else { return }
         if trimmed.hasPrefix("/") {
             let token = trimmed.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).first.map(String.init) ?? trimmed
             let rest = String(trimmed.dropFirst(token.count)).trimmingCharacters(in: .whitespacesAndNewlines)

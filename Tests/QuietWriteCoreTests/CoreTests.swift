@@ -120,12 +120,18 @@ struct CoreModelTests {
         #expect(md.contains("不得编造出处"))
     }
 
-    @Test func noteBodyTextMergesExcerptAndAnnotation() {
-        let reading = Note(kind: .reading, book: "书", excerpt: "摘录", annotation: "心得")
-        #expect(reading.bodyText == "摘录\n\n心得")
-        #expect(Note(kind: .daily, annotation: "只有心得").bodyText == "只有心得")
-        #expect(Note(kind: .clip, excerpt: "只有收录").bodyText == "只有收录")
-        #expect(Note(kind: .clip, excerpt: "收录", annotation: "想法").bodyText == "收录\n\n想法")
+    @Test func noteBodyTextIsFreeformDoc() {
+        // 资料只保留标题 + 正文：正文是一段自由书写的富文本，不再拆成摘录 / 批注字段。
+        let note = Note(title: "书", body: "摘录\n\n心得")
+        #expect(note.bodyText == "摘录\n\n心得")
+        #expect(note.excerpt == note.bodyText)
+        #expect(note.annotation == "")
+        #expect(note.displayTitle == "书")
+        #expect(Note(body: "只有正文").displayTitle == "只有正文")
+        #expect(note.kind == .reading)
+        #expect(NoteKind.infer(fromFolder: "日常笔记") == .daily)
+        #expect(NoteKind.infer(fromFolder: "收录") == .clip)
+        #expect(NoteKind.infer(fromFolder: "读书笔记/2026年") == .reading)
     }
 
     @Test func contextBuilderIncludesAttachmentsAndAttachedNotesAsMaterials() {
@@ -173,6 +179,50 @@ struct CoreModelTests {
         #expect(PromptTemplates.systemPrompt(for: .continueWriting).contains("续写"))
         #expect(PromptTemplates.userPrompt(action: .continueWriting, contextMarkdown: "ctx").contains("改写上面的「目标段落」"))
     }
+
+    @Test func builtInExcerptSkillOnlyOrganizesAndNeverContinues() {
+        let skills = AISkillCatalog.builtIn
+        let excerpt = skills.first(where: { $0.id == AISkillCatalog.excerptSkillID })
+        #expect(excerpt != nil)
+        #expect(excerpt?.isBuiltin == true)
+        #expect(excerpt?.name == "整理读书摘录")
+        #expect(excerpt?.instruction.contains("不得续写") == true)
+        #expect(excerpt?.instruction.contains("错别字") == true)
+        #expect(excerpt?.instruction.contains("断句") == true)
+        #expect(excerpt?.instruction.contains("多余符号") == true)
+        #expect(excerpt?.instruction.contains("• ") == true)
+        #expect(AIAction.skill.title == "技能")
+        #expect(AIAction.skill.isRewrite)
+        let skill = excerpt!
+        let system = PromptTemplates.skillSystemPrompt(skill)
+        #expect(system.contains("整理读书摘录"))
+        #expect(system.contains("不得续写"))
+        #expect(!system.contains("输出协议"))
+        let prompt = PromptTemplates.skillUserPrompt(skill: skill, contextMarkdown: "### 目标段落\n原文", userRequest: "")
+        #expect(prompt.contains("目标段落"))
+        #expect(prompt.contains("整理读书摘录"))
+    }
+
+    @Test func externalSkillDecodesPromptAliasAndSettingsRoundTrip() throws {
+        let json = """
+        {"name":"测试技能","prompt":"只整理，不续写。","symbol":"sparkles"}
+        """
+        let decoded = try JSONDecoder().decode(AISkill.self, from: Data(json.utf8))
+        #expect(decoded.id.hasPrefix("skill"))
+        #expect(decoded.name == "测试技能")
+        #expect(decoded.instruction == "只整理，不续写。")
+        #expect(decoded.symbolName == "sparkles")
+        #expect(decoded.isBuiltin == false)
+        #expect(decoded.isValid)
+
+        var settings = AppSettings()
+        settings.customSkills = [decoded]
+        let roundTrip = try JSONDecoder().decode(AppSettings.self, from: try JSONEncoder().encode(settings))
+        #expect(roundTrip.customSkills == [decoded])
+        // 旧设置没有 customSkills 字段时仍能解码。
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(legacy.customSkills.isEmpty)
+    }
 }
 
 @Suite("Storage")
@@ -183,17 +233,15 @@ struct StorageTests {
         return url
     }
 
-    @Test func noteMarkdownRoundtrip() throws {
-        var note = Note(book: "书名：副标题", author: "\"作者\"", page: "87", tags: ["认知", "写作"], excerpt: "第一行\n第二行：带冒号", annotation: "我的批注")
+    @Test func legacyNoteMarkdownRoundtrip() throws {
+        var note = Note(title: "书名：副标题", body: "第一行\n第二行：带冒号")
         note.createdAt = Date(timeIntervalSince1970: 1700000000)
         let md = note.toMarkdown()
         let parsed = Note.parseMarkdown(md)
         #expect(parsed?.id == note.id)
-        #expect(parsed?.book == note.book)
-        #expect(parsed?.author == note.author)
-        #expect(parsed?.tags == note.tags)
-        // 资料正文统一为连续书写，不再拆成「摘录 / 批注」表单字段。
-        #expect(parsed?.excerpt == note.bodyText)
+        #expect(parsed?.displayTitle == note.displayTitle)
+        #expect(parsed?.bodyText == note.bodyText)
+        #expect(parsed?.createdAt == note.createdAt)
         #expect(parsed?.annotation == "")
 
         let root = tempRoot()
@@ -203,16 +251,28 @@ struct StorageTests {
         let projects = try store.loadProjects()
         #expect(projects.contains(where: { $0.id == ResearchStore.defaultProjectID }))
         var expected = note
-        expected.excerpt = note.bodyText
-        expected.annotation = ""
         expected.project = ResearchStore.defaultProjectID
         expected.folder = "读书笔记"
         note.project = expected.project
         note.folder = expected.folder
         _ = try store.save(note)
         let loaded = try store.loadAll()
-        #expect(loaded.first == expected)
-        #expect(store.load(id: note.id) == expected)
+        #expect(loaded.first?.id == expected.id)
+        #expect(loaded.first?.title == expected.title)
+        #expect(loaded.first?.bodyText == expected.bodyText)
+        #expect(loaded.first?.folder == expected.folder)
+        #expect(store.load(id: note.id)?.title == expected.title)
+        #expect(store.load(id: note.id)?.project == expected.project)
+        #expect(store.load(id: note.id)?.bodyText == expected.bodyText)
+        // v2 真源：sections/<id>.qwdoc.json（{ title, doc }），不再写 .md。
+        let libDir = layout.researchProjectDir(ResearchStore.defaultProjectID)
+        #expect(FileManager.default.fileExists(atPath: libDir.appendingPathComponent("outline.json").path))
+        let sectionURL = libDir.appendingPathComponent("sections/\(note.id).qwdoc.json")
+        #expect(FileManager.default.fileExists(atPath: sectionURL.path))
+        let wrapper = try JSONCoding.read(ResearchDocumentFile.self, from: sectionURL)
+        #expect(wrapper.schemaVersion == FormatVersion.current)
+        #expect(wrapper.title == "书名：副标题")
+        #expect(!FileManager.default.fileExists(atPath: libDir.appendingPathComponent("读书笔记/\(note.id).md").path))
     }
 
     @Test func researchProjectsFoldersAndKinds() throws {
@@ -228,17 +288,19 @@ struct StorageTests {
         #expect(folders.contains("日常笔记"))
         #expect(folders.contains("收录"))
 
-        // 嵌套文件夹：随学笔记 / 综合学习
+        // 嵌套文件夹：随学笔记 / 综合学习（结构存在 outline.json 里，不再是真实目录）。
         let parent = try store.createFolder(projectID: project.id, name: "随学笔记")
         let child = try store.createFolder(projectID: project.id, parentFolder: parent, name: "综合学习")
         #expect(child == "随学笔记/综合学习")
         let renamed = try store.renameFolder(projectID: project.id, path: child, newName: "综合学习笔记")
         #expect(renamed == "随学笔记/综合学习笔记")
+        let libDir = layout.researchProjectDir(project.id)
+        #expect(!FileManager.default.fileExists(atPath: libDir.appendingPathComponent("随学笔记").path))
 
-        // 三类资料写进不同文件夹，并验证移动后旧文件被清理
-        let reading = Note(kind: .reading, project: project.id, folder: "读书笔记", book: "深度工作", author: "Cal Newport", page: "87", excerpt: "摘录一", annotation: "批注一")
-        let daily = Note(kind: .daily, project: project.id, folder: "日常笔记", title: "今天的三个疑问", excerpt: "正文内容")
-        let clip = Note(kind: .clip, project: project.id, folder: "随学笔记/综合学习笔记", title: "长文转载", source: "晚点 LatePost", excerpt: "收录内容", annotation: "我的想法")
+        // 三类资料写进不同文件夹；移动只改结构树，不搬正文文件。
+        let reading = Note(title: "深度工作", project: project.id, folder: "读书笔记", body: "摘录一\n\n批注一")
+        let daily = Note(title: "今天的三个疑问", project: project.id, folder: "日常笔记", body: "正文内容")
+        let clip = Note(title: "长文转载", project: project.id, folder: "随学笔记/综合学习笔记", body: "收录内容\n\n我的想法")
         _ = try store.save(reading)
         _ = try store.save(daily)
         _ = try store.save(clip)
@@ -248,8 +310,7 @@ struct StorageTests {
         #expect(all.first(where: { $0.id == reading.id })?.folder == "读书笔记")
         #expect(all.first(where: { $0.id == daily.id })?.kind == .daily)
         let loadedClip = all.first(where: { $0.id == clip.id })
-        #expect(loadedClip?.kind == .clip)
-        #expect(loadedClip?.source == "晚点 LatePost")
+        #expect(loadedClip?.kind == .reading) // 自定义文件夹按读书笔记处理
         #expect(loadedClip?.folder == "随学笔记/综合学习笔记")
         #expect(loadedClip?.bodyText == "收录内容\n\n我的想法")
         #expect(loadedClip?.annotation == "")
@@ -259,6 +320,7 @@ struct StorageTests {
         _ = try store.save(moved)
         #expect(try store.loadAll().count == 3)
         #expect(store.load(id: daily.id)?.folder == "随学笔记")
+        #expect(FileManager.default.fileExists(atPath: libDir.appendingPathComponent("sections/\(daily.id).qwdoc.json").path))
 
         moved.folder = ""
         _ = try store.save(moved)
@@ -278,7 +340,7 @@ struct StorageTests {
         try layout.ensureDirectories()
         let legacy = layout.legacyNotesDir
         try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
-        var old = Note(book: "旧版读书笔记", excerpt: "旧摘录")
+        var old = Note(title: "旧版读书笔记", body: "旧摘录")
         old.createdAt = Date(timeIntervalSince1970: 1700000000)
         try old.toMarkdown().write(to: legacy.appendingPathComponent("\(old.id).md"), atomically: true, encoding: .utf8)
 
@@ -290,31 +352,46 @@ struct StorageTests {
         #expect(loaded.first?.id == old.id)
         #expect(loaded.first?.project == ResearchStore.defaultProjectID)
         #expect(loaded.first?.folder == "读书笔记")
+        #expect(loaded.first?.bodyText == "旧摘录")
         #expect(FileManager.default.fileExists(atPath: legacy.path) == false)
     }
 
-    @Test func dailyAndClipMarkdownRoundtrip() {
-        let daily = Note(kind: .daily, title: "今天的三个疑问", tags: ["日记"], excerpt: "第一段\n第二段")
-        let parsedDaily = Note.parseMarkdown(daily.toMarkdown())
-        #expect(parsedDaily?.kind == .daily)
+    @Test func legacyMarkdownParsesTitleAndBody() {
+        let legacyDaily = """
+        ---
+        id: "note_legacy_daily"
+        type: "daily_note"
+        title: "今天的三个疑问"
+        created: "2026-12-01T00:00:00Z"
+        ---
+
+        ## 正文
+
+        第一段
+        第二段
+        """
+        let parsedDaily = Note.parseMarkdown(legacyDaily)
         #expect(parsedDaily?.displayTitle == "今天的三个疑问")
-        #expect(parsedDaily?.excerpt == "第一段\n第二段")
-        #expect(parsedDaily?.tags == ["日记"])
-        #expect(parsedDaily?.citationLabel.contains("日常笔记") == false)
-        #expect(parsedDaily?.citationLabel.contains("今天的三个疑问") == true)
+        #expect(parsedDaily?.bodyText == "第一段\n第二段")
 
-        let clip = Note(kind: .clip, title: "长文转载", source: "晚点 LatePost", excerpt: "收录正文", annotation: "想法")
-        let parsedClip = Note.parseMarkdown(clip.toMarkdown())
-        #expect(parsedClip?.kind == .clip)
-        #expect(parsedClip?.source == "晚点 LatePost")
-        #expect(parsedClip?.excerpt == "收录正文\n\n想法")
-        #expect(parsedClip?.annotation == "")
-        #expect(parsedClip?.citationLabel == "〔《长文转载》·晚点 LatePost〕")
-        #expect(parsedClip?.sourceLine == "《长文转载》晚点 LatePost")
+        let legacyReading = """
+        ---
+        id: "note_legacy_book"
+        type: "reading_note"
+        book: "深度工作"
+        ---
 
-        let reading = Note(kind: .reading, book: "深度工作", page: "87")
-        #expect(reading.citationLabel == "〔《深度工作》p.87〕")
-        #expect(reading.sourceLine == "《深度工作》佚名，p.87")
+        ## 摘录
+
+        旧摘录
+        """
+        let parsedBook = Note.parseMarkdown(legacyReading)
+        #expect(parsedBook?.displayTitle == "深度工作")
+        #expect(parsedBook?.bodyText == "旧摘录")
+
+        let reading = Note(title: "深度工作")
+        #expect(reading.citationLabel == "〔《深度工作》〕")
+        #expect(reading.sourceLine == "《深度工作》")
     }
 
     @Test func projectStoreAndSnapshot() throws {
@@ -330,6 +407,7 @@ struct StorageTests {
         #expect(store.loadDoc(sectionID: sectionIDs[0]).paragraphs.map { $0.text } == ["标题", "正文"])
         try store.makeSnapshot(outline: outline)
         let snapshots = try FileManager.default.contentsOfDirectory(at: store.snapshotsDir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent != "objects" }
         #expect(snapshots.count == 1)
         let listed = ProjectStore.listProjects(in: layout)
         #expect(listed.first?.name == "测试项目")
@@ -435,14 +513,13 @@ struct StorageTests {
         let store = ResearchStore(layout: layout)
         _ = try store.loadProjects()
         let doc = RichDoc.fromPlainText("可以恢复的正文")
-        let note = Note(kind: .reading, project: ResearchStore.defaultProjectID, folder: "读书笔记",
-                        book: "回收测试", excerpt: "可以恢复的正文", doc: doc)
+        let note = Note(title: "回收测试", project: ResearchStore.defaultProjectID, folder: "读书笔记", doc: doc)
         _ = try store.save(note)
         try store.saveRichDoc(doc, id: note.id, project: note.project, folder: note.folder)
 
         let item = try #require(try store.moveToTrash(id: note.id, title: note.displayTitle))
         #expect(item.noteID == note.id)
-        #expect(item.fileCount == 2)
+        #expect(item.fileCount == 1)
         #expect(store.load(id: note.id) == nil)
         #expect(store.loadRichDoc(id: note.id, project: note.project, folder: note.folder) == nil)
         #expect(store.trashItems().map { $0.id } == [item.id])
@@ -459,8 +536,8 @@ struct StorageTests {
         #expect(store.trashItems().isEmpty)
         #expect(store.load(id: note.id) == nil)
 
-        let other = Note(kind: .daily, project: ResearchStore.defaultProjectID, folder: "",
-                         title: "空回收站测试", excerpt: "另一条")
+        let other = Note(title: "空回收站测试", project: ResearchStore.defaultProjectID, folder: "",
+                         body: "另一条")
         _ = try store.save(other)
         _ = try store.moveToTrash(id: other.id, title: other.displayTitle)
         #expect(store.trashItems().count == 1)
@@ -468,15 +545,15 @@ struct StorageTests {
         #expect(store.trashItems().isEmpty)
     }
 
-    @Test func researchTrashMovesAndRestoresFolderAndProject() throws {
+    @Test func researchTrashMovesAndRestoresFolder() throws {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let layout = LibraryLayout(root: root)
         let store = ResearchStore(layout: layout)
         let project = try #require(try store.loadProjects().first)
         let folder = "读书笔记"
-        let note = Note(kind: .reading, project: project.id, folder: folder,
-                        book: "回收书本", excerpt: "文件夹内资料")
+        let note = Note(title: "回收书本", project: project.id, folder: folder,
+                        body: "文件夹内资料")
         _ = try store.save(note)
 
         // 整个文件夹移入资料回收站，恢复后资料与文件夹都回来。
@@ -489,18 +566,10 @@ struct StorageTests {
         #expect(store.folders(inProject: project.id).contains(folder))
         #expect(store.trashItems().isEmpty)
 
-        // 整个资料项目移入资料回收站，恢复后项目与其中的资料都回来。
-        let created = try store.createProject(name: "回收项目")
-        let inner = Note(kind: .daily, project: created.id, folder: "", title: "项目内资料", excerpt: "内容")
-        _ = try store.save(inner)
-        let projectItem = try #require(try store.moveProjectToTrash(id: created.id, name: created.name))
-        #expect(projectItem.kind == .project)
-        #expect(store.load(id: inner.id) == nil)
-        #expect(try store.loadProjects().contains(where: { $0.id == created.id }) == false)
-        #expect(try store.restoreFromTrash(itemID: projectItem.id) == nil)
-        #expect(store.load(id: inner.id)?.id == inner.id)
-        #expect(try store.loadProjects().contains(where: { $0.id == created.id }))
-        #expect(store.trashItems().isEmpty)
+        // 单资料库：再次尝试创建第二个资料项目也只会返回已有的唯一资料库。
+        let again = try store.createProject(name: "回收项目")
+        #expect(again.id == project.id)
+        #expect(try store.loadProjects().count == 1)
     }
 
     @Test func workPackageCreationReadableLayoutAndResearchCopy() throws {
@@ -537,17 +606,20 @@ struct StorageTests {
         let defaultProject = try #require(try research.loadProjects().first)
         #expect(defaultProject.id == ResearchStore.defaultProjectID)
         #expect(layout.researchProjectDir(defaultProject.id).lastPathComponent == "我的资料")
-        let note = Note(kind: .reading, project: defaultProject.id, folder: "读书笔记", book: "工程资料", excerpt: "内容")
+        let note = Note(title: "工程资料", project: defaultProject.id, folder: "读书笔记", body: "内容")
         _ = try research.save(note)
         #expect(research.load(id: note.id)?.project == defaultProject.id)
+        // 一个工程只有唯一资料库：再次 createProject 返回已有资料库，不再创建第二个。
         let created = try research.createProject(name: "第二资料库")
-        #expect(layout.researchProjectDir(created.id).lastPathComponent == "第二资料库")
+        #expect(created.id == defaultProject.id)
+        #expect(try research.loadProjects().count == 1)
+        #expect(layout.researchProjectDirs().count == 1)
 
-        // 新建工程时可复制其他工程的资料项目。
-        let copy = try WorkStore.create(in: root, name: "复制工程", copyResearchFrom: [pkg])
+        // 新建工程时可复制来源工程的唯一资料库。
+        let copy = try WorkStore.create(in: root, name: "复制工程", copyResearchFrom: pkg)
         let copyLayout = LibraryLayout(workPackage: try #require(copy.packageURL))
         let copyResearch = ResearchStore(layout: copyLayout)
-        #expect(try copyResearch.loadProjects().count == 2)
+        #expect(try copyResearch.loadProjects().count == 1)
         #expect(try copyResearch.loadAll().contains(where: { $0.excerpt.contains("内容") }))
 
         // 重名工程包追加序号；列表只统计 .qwproj 工程。
@@ -577,7 +649,7 @@ struct StorageTests {
 
         let legacyResearch = ResearchStore(layout: legacyLayout)
         let resProject = try #require(try legacyResearch.loadProjects().first)
-        let oldNote = Note(kind: .reading, project: resProject.id, folder: "读书笔记", book: "旧资料书", excerpt: "旧资料内容")
+        let oldNote = Note(title: "旧资料书", project: resProject.id, folder: "读书笔记", body: "旧资料内容")
         _ = try legacyResearch.save(oldNote)
         try "{\"theme\":\"ink\"}".write(to: legacyLayout.settingsURL, atomically: true, encoding: .utf8)
         try Data("derived".utf8).write(to: legacyLayout.indexURL)
@@ -612,7 +684,7 @@ struct StorageTests {
         let migratedResearch = ResearchStore(layout: layout)
         #expect(try migratedResearch.loadProjects().map { $0.id } == [resProject.id])
         #expect(layout.researchProjectDir(resProject.id).lastPathComponent == "我的资料")
-        #expect(migratedResearch.load(id: oldNote.id)?.excerpt == "旧资料内容")
+        #expect(migratedResearch.load(id: oldNote.id)?.bodyText == "旧资料内容")
 
         let settingsURL = LibraryLayout.librarySettingsURL(root)
         #expect(try String(contentsOf: settingsURL, encoding: .utf8).contains("ink"))
@@ -635,7 +707,7 @@ struct SearchTests {
         let indexURL = tempIndexURL()
         defer { try? FileManager.default.removeItem(at: indexURL.deletingLastPathComponent()) }
         let service = try IndexService(indexURL: indexURL)
-        let note = Note(book: "深度工作", author: "Newport", page: "87", excerpt: "注意力经济时代，深度工作是一种稀缺能力。", annotation: "专注")
+        let note = Note(title: "深度工作", body: "注意力经济时代，深度工作是一种稀缺能力。")
         try await service.indexNote(note, embedder: nil)
         let results = try HybridSearch.search(index: service.index, query: "注意力经济", queryEmbedding: nil)
         #expect(results.first?.noteID == note.id)
@@ -658,8 +730,8 @@ struct SearchTests {
         defer { try? FileManager.default.removeItem(at: indexURL.deletingLastPathComponent()) }
         let service = try IndexService(indexURL: indexURL)
         let embedder = KeywordEmbedder()
-        let relevant = Note(book: "注意力", excerpt: "注意力是稀缺资源，需要保护。")
-        let other = Note(book: "种植", excerpt: "番茄需要阳光和水分。")
+        let relevant = Note(title: "注意力", body: "注意力是稀缺资源，需要保护。")
+        let other = Note(title: "种植", body: "番茄需要阳光和水分。")
         try await service.indexNote(relevant, embedder: embedder)
         try await service.indexNote(other, embedder: embedder)
         let queryVector = try await embedder.embed(texts: ["注意力"])
@@ -672,7 +744,7 @@ struct SearchTests {
     }
 
     @Test func chunkerSplitsLongText() {
-        let note = Note(book: "长文", excerpt: String(repeating: "字", count: 1200))
+        let note = Note(title: "长文", body: String(repeating: "字", count: 1200))
         let chunks = NoteChunker.chunks(for: note)
         #expect(chunks.count > 1)
         #expect(chunks.allSatisfy { $0.text.count <= 520 })
@@ -838,8 +910,7 @@ struct ProviderTests {
             Paragraph(style: .h1, text: "我的中国心"),
             Paragraph(style: .body, text: "基本信息"),
         ])
-        let note = Note(kind: .reading, project: ResearchStore.defaultProjectID, folder: "读书笔记",
-                        book: "我的中国心", author: "你", excerpt: "我的中国心\n基本信息", doc: doc)
+        let note = Note(title: "我的中国心", project: ResearchStore.defaultProjectID, folder: "读书笔记", doc: doc)
         _ = try store.save(note)
         try store.saveRichDoc(doc, id: note.id, project: note.project, folder: note.folder)
 
@@ -890,8 +961,7 @@ struct ProviderTests {
         // 资料富文本损坏：返回 nil、保留备份并上报。
         let research = ResearchStore(layout: layout)
         _ = try research.loadProjects()
-        let note = Note(kind: .reading, project: ResearchStore.defaultProjectID, folder: "读书笔记",
-                        book: "损坏资料", excerpt: "正文", doc: RichDoc.fromPlainText("正文"))
+        let note = Note(title: "损坏资料", project: ResearchStore.defaultProjectID, folder: "读书笔记", doc: RichDoc.fromPlainText("正文"))
         _ = try research.save(note)
         let richURL = try research.saveRichDoc(RichDoc.fromPlainText("正文"), id: note.id, project: note.project, folder: note.folder)
         try Data("broken".utf8).write(to: richURL)

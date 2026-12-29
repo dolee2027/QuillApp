@@ -20,6 +20,7 @@ public enum AIAction: String, CaseIterable, Codable, Sendable {
     case expand
     case verifySource
     case continueWriting
+    case skill
     case chat
 
     public var title: String {
@@ -29,12 +30,13 @@ public enum AIAction: String, CaseIterable, Codable, Sendable {
         case .expand: return L("扩写")
         case .verifySource: return L("查出处")
         case .continueWriting: return L("续写")
+        case .skill: return L("技能")
         case .chat: return L("对话")
         }
     }
 
     public var isRewrite: Bool {
-        self == .improve || self == .tighten || self == .expand || self == .continueWriting
+        self == .improve || self == .tighten || self == .expand || self == .continueWriting || self == .skill
     }
 
     var instruction: String {
@@ -49,7 +51,7 @@ public enum AIAction: String, CaseIterable, Codable, Sendable {
             return L("紧接「目标段落」的最后一句继续往下写，保持同样的语气、人称与节奏，补充一至三段自然衔接的新内容；不要重复原文，不编造事实和出处，输出只包含续写的新内容。")
         case .verifySource:
             return ""
-        case .chat:
+        case .skill, .chat:
             return ""
         }
     }
@@ -245,6 +247,7 @@ public enum PromptTemplates {
             case .tighten: actionLine = AIAction.tighten.instruction
             case .expand: actionLine = AIAction.expand.instruction
             case .continueWriting: actionLine = AIAction.continueWriting.instruction
+            case .skill: actionLine = ""
             default: actionLine = ""
             }
             return baseSystemPrompt + L("\n\n当前任务：") + actionLine
@@ -259,6 +262,8 @@ public enum PromptTemplates {
         switch action {
         case .improve, .tighten, .expand, .continueWriting:
             parts.append(L("\n请按要求改写上面的「目标段落」，按约定 JSON 输出。"))
+        case .skill:
+            parts.append(L("\n请使用所选技能整理上面的「目标段落」，只输出整理后的结果。"))
         case .verifySource:
             parts.append(L("\n请核对「目标段落」中的事实性表述：只依据上面的「可引用材料」，列出能支持它的出处（注明 noteID、书名、页码和原文）；如果材料中没有能支持的出处，明确回答“材料中没有找到可核实的出处”，不得编造。不要改写原文。"))
         case .chat:
@@ -275,6 +280,47 @@ public enum PromptTemplates {
 
     public static func answerOnlyUserPrompt(contextMarkdown: String, userRequest: String) -> String {
         L("以下是本次提供的参考材料与上下文：\n\n") + contextMarkdown + "\n" + userRequest
+    }
+
+    // MARK: - Skills
+
+    public static func skillSystemPrompt(_ skill: AISkill) -> String {
+        let name = skill.displayName
+        let instruction = AISkillCatalog.localizedInstruction(for: skill)
+        if L10n.language == .en {
+            return baseSystemPrompt + """
+
+
+            Current skill: \(name)
+            \(instruction)
+
+            Output requirements: return only the result text itself. Do not output JSON, a code fence, or any explanation. Process only the existing text in the "Target Paragraph"; never continue, expand, or invent new content.
+            """
+        }
+        return baseSystemPrompt + "\n\n当前技能：" + name + "\n" + instruction
+            + "\n\n输出要求：直接输出整理后的结果文本，不要 JSON、不要代码块、不要解释。必须严格基于「目标段落」中已有的文字整理，不得续写、扩写或添加原文没有的内容。"
+    }
+
+    public static func skillUserPrompt(skill: AISkill, contextMarkdown: String, userRequest: String) -> String {
+        let name = skill.displayName
+        let extra = userRequest.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasExtra = !extra.isEmpty && extra != name && extra != skill.name
+        if L10n.language == .en {
+            var parts: [String] = []
+            parts.append(L("以下是当前写作上下文：\n\n") + contextMarkdown)
+            parts.append("\n\nPlease apply the skill \"\(name)\" to the \"Target Paragraph\" above and return only the result.")
+            if hasExtra {
+                parts.append("\n\nAdditional instruction from the author: " + extra)
+            }
+            return parts.joined()
+        }
+        var parts: [String] = []
+        parts.append(L("以下是当前写作上下文：\n\n") + contextMarkdown)
+        parts.append("\n\n请使用技能「\(name)」整理上面的「目标段落」，只输出整理后的结果。")
+        if hasExtra {
+            parts.append("\n\n作者补充的要求：" + extra)
+        }
+        return parts.joined()
     }
 
     // MARK: - Plan mode

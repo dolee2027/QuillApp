@@ -256,7 +256,7 @@ struct EditorTests {
         let doc = RichDoc(paragraphs: [Paragraph(style: .body, text: original)])
         h.controller.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"], settings: Self.settings, theme: Self.theme)
         let range = NSRange(location: 0, length: (original as NSString).length)
-        let note = Note(id: "n1", book: "书", author: "作者", page: "1")
+        let note = Note(id: "n1", title: "书")
         let ok = h.controller.applySuggestion(replacement: "改写后的段落，见{{cite:n1}}。",
                                               in: range,
                                               expectedRevision: h.controller.docRevision,
@@ -264,7 +264,7 @@ struct EditorTests {
                                               notesByID: ["n1": note])
         #expect(ok)
         let merged = h.controller.currentMerged()!
-        #expect(merged.paragraphs[0].paragraph.text == "改写后的段落，见〔《书》p.1〕。")
+        #expect(merged.paragraphs[0].paragraph.text == "改写后的段落，见〔《书》〕。")
         #expect(merged.paragraphs[0].paragraph.citations.first?.noteID == "n1")
         #expect(merged.paragraphs[0].sectionID == "s1")
 
@@ -596,6 +596,31 @@ struct RichMediaTests {
         #expect(abs(afterRect.width - 200) < 2)
     }
 
+    @Test func missingImageRecoversFromSiblingLibraryAndMigrationBackup() throws {
+        let root = tempDir("qw-asset-recovery")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let research = root.appendingPathComponent("资料", isDirectory: true)
+        let primaryAssets = research.appendingPathComponent("我的资料/assets", isDirectory: true)
+        let siblingAssets = research.appendingPathComponent("写作示例资料/.assets", isDirectory: true)
+        let backupAssets = root.appendingPathComponent(".quietwrite/migrations/research-v1-001/旧资料/.assets", isDirectory: true)
+        try fm.createDirectory(at: primaryAssets, withIntermediateDirectories: true)
+        try fm.createDirectory(at: siblingAssets, withIntermediateDirectories: true)
+        try fm.createDirectory(at: backupAssets, withIntermediateDirectories: true)
+
+        let rep = try #require(makeTestImage(width: 40, height: 30).representations.first as? NSBitmapImageRep)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        try png.write(to: siblingAssets.appendingPathComponent("img_sibling.png"))
+        try png.write(to: backupAssets.appendingPathComponent("img_backup.png"))
+
+        let siblingRef = ImageRef(id: "img_sibling", filename: "img_sibling.png", naturalWidth: 40, naturalHeight: 30)
+        let backupRef = ImageRef(id: "img_backup", filename: "img_backup.png", naturalWidth: 40, naturalHeight: 30)
+        #expect(AttributedCodec.resolveImageURL(ref: siblingRef, assetsDir: primaryAssets)?.lastPathComponent == "img_sibling.png")
+        #expect(fm.fileExists(atPath: primaryAssets.appendingPathComponent("img_sibling.png").path))
+        #expect(AttributedCodec.loadImage(ref: backupRef, assetsDir: primaryAssets) != nil)
+        #expect(fm.fileExists(atPath: primaryAssets.appendingPathComponent("img_backup.png").path))
+    }
+
     @Test func insertImageAndTableInTextView() {
         _ = NSApplication.shared
         let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -748,7 +773,9 @@ struct FocusPaperTests {
         #expect(sheet?.minX == 244)
 
         h.container.frame = NSRect(x: 0, y: 0, width: 800, height: 848)
-        #expect(h.container.sheetRect == nil)
+        // 窄栏下纸张贴合可视宽度，不再因固定栏宽而裁切或失去纸张。
+        #expect(h.container.sheetRect?.width == 800)
+        #expect(h.container.sheetRect?.minX == 0)
 
         h.container.frame = NSRect(x: 0, y: 0, width: 1312, height: 848)
         h.container.configure(theme: .paper, showsPaper: false, columnWidth: 680)
@@ -894,5 +921,200 @@ struct FocusWindowTests {
         }
         #expect(abs(smallWindow.frame.width - smallFrame.width) < 1)
         #expect(abs(smallWindow.frame.height - smallFrame.height) < 1)
+    }
+}
+
+@MainActor
+@Suite("Pasteboard images", .serialized)
+struct PasteboardImageTests {
+    private struct Harness {
+        let controller: EditorController
+        let textView: CompositionTextView
+        let window: NSWindow
+    }
+
+    private func makeHarness() -> Harness {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        let container = EditorContainerView(frame: frame)
+        let scroll = NSScrollView(frame: frame)
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let textContainer = NSTextContainer(size: NSSize(width: 680, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.widthTracksTextView = false
+        textContainer.heightTracksTextView = false
+        textContainer.lineFragmentPadding = 0
+        layout.addTextContainer(textContainer)
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 900, height: 100), textContainer: textContainer)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.configure(settings: AppSettings(), theme: AppTheme.paper)
+        scroll.documentView = tv
+        container.scrollView = scroll
+        container.textView = tv
+        container.addSubview(scroll)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        let controller = EditorController()
+        let coordinator = EditorView.Coordinator(controller: controller)
+        tv.delegate = coordinator
+        controller.attach(textView: tv, container: container)
+        return Harness(controller: controller, textView: tv, window: window)
+    }
+
+    private func tempDir(_ prefix: String) -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func pngData(width: Int = 200, height: Int = 120) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = NSSize(width: width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.systemRed.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: rep.size)
+        image.addRepresentation(rep)
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else {
+            Issue.record("无法生成测试 PNG")
+            return Data()
+        }
+        return png
+    }
+
+    @Test func pasteClipboardImageEvenWhenPasteboardAlsoHasString() {
+        let h = makeHarness()
+        let assets = tempDir("qw-paste-image")
+        defer { try? FileManager.default.removeItem(at: assets) }
+        h.controller.assetsDir = assets
+        h.controller.present(merged: Scrivenings.merge([("s1", RichDoc())]), sectionIDs: ["s1"],
+                             settings: AppSettings(), theme: .paper)
+
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(pngData(), forType: NSPasteboard.PasteboardType("public.png"))
+        pb.setString("https://example.com/photo.png", forType: .string)
+        h.textView.paste(nil)
+
+        let merged = h.controller.currentMerged()!
+        #expect(merged.paragraphs.contains { $0.paragraph.image != nil })
+        #expect(!merged.paragraphs.contains { $0.paragraph.text.contains("example.com") })
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: assets.path)) ?? []
+        #expect(files.count == 1)
+    }
+
+    @Test func copyAndPasteTextWithImageBetweenEditors() {
+        let settings = AppSettings()
+        let theme = AppTheme.paper
+        let src = makeHarness()
+        let dst = makeHarness()
+        let srcAssets = tempDir("qw-copy-src")
+        let dstAssets = tempDir("qw-copy-dst")
+        defer {
+            try? FileManager.default.removeItem(at: srcAssets)
+            try? FileManager.default.removeItem(at: dstAssets)
+        }
+        src.controller.assetsDir = srcAssets
+        dst.controller.assetsDir = dstAssets
+        let ref = ImageRef(id: "img_old", filename: "img_old.png", scale: 0.4,
+                           naturalWidth: 800, naturalHeight: 600)
+        let doc = RichDoc(paragraphs: [
+            Paragraph(id: "p1", style: .h1, text: "标题"),
+            Paragraph(id: "p2", style: .body, text: "配图说明"),
+            Paragraph(id: "p3", style: .body, alignment: .right, image: ref),
+        ])
+        let png = pngData(width: 800, height: 600)
+        try? png.write(to: srcAssets.appendingPathComponent(ref.filename))
+        src.controller.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"],
+                               settings: settings, theme: theme)
+        src.textView.setSelectedRange(NSRange(location: 0, length: (src.textView.string as NSString).length))
+        src.textView.copy(nil)
+
+        dst.controller.present(merged: Scrivenings.merge([("s2", RichDoc())]), sectionIDs: ["s2"],
+                               settings: settings, theme: theme)
+        dst.textView.paste(nil)
+
+        let merged = dst.controller.currentMerged()!
+        #expect(merged.paragraphs.contains { $0.paragraph.text == "标题" && $0.paragraph.style == .h1 })
+        #expect(merged.paragraphs.contains { $0.paragraph.text == "配图说明" })
+        let imagePara = merged.paragraphs.first { $0.paragraph.image != nil }?.paragraph
+        #expect(imagePara?.alignment == .right)
+        #expect(abs((imagePara?.image?.scale ?? 0) - 0.4) < 0.001)
+        let dstFiles = (try? FileManager.default.contentsOfDirectory(atPath: dstAssets.path)) ?? []
+        #expect(dstFiles.count == 1)
+        #expect(dstFiles.first != ref.filename)
+    }
+
+    @Test func pasteExternalHTMLWithImage() {
+        let h = makeHarness()
+        let assets = tempDir("qw-paste-html")
+        defer { try? FileManager.default.removeItem(at: assets) }
+        h.controller.assetsDir = assets
+        h.controller.present(merged: Scrivenings.merge([("s1", RichDoc())]), sectionIDs: ["s1"],
+                             settings: AppSettings(), theme: .paper)
+
+        let html = """
+        <html><head><meta charset="utf-8"></head><body><p>外部图文</p><p><img src="data:image/png;base64,\(pngData().base64EncodedString())"></p><p>结尾</p></body></html>
+        """
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(Data(html.utf8), forType: .html)
+        pb.setString("外部图文\n\n结尾", forType: .string)
+        h.textView.paste(nil)
+
+        let merged = h.controller.currentMerged()!
+        #expect(merged.paragraphs.contains { $0.paragraph.text.contains("外部图文") })
+        #expect(merged.paragraphs.contains { $0.paragraph.text.contains("结尾") })
+        #expect(merged.paragraphs.contains { $0.paragraph.image != nil })
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: assets.path)) ?? []
+        #expect(files.count == 1)
+    }
+}
+
+@MainActor
+@Suite("Pane and column width")
+struct PaneLayoutTests {
+    @Test func effectivePaneWidthsAlwaysLeaveCenterRoom() {
+        for available in [1600.0, 1200.0, 1000.0, 900.0, 816.0, 700.0, 600.0] {
+            let widths = PaneMetrics.effective(sidebar: 420, ai: 640, sidebarVisible: true,
+                                               aiVisible: true, available: available)
+            #expect(widths.sidebar >= 0)
+            #expect(widths.ai >= 0)
+            #expect(widths.sidebar + widths.ai + PaneMetrics.minCenterWidth <= available + 0.001)
+        }
+    }
+
+    @Test func dragClampLeavesRoomForOtherPaneAndCenter() {
+        let maxSidebar = PaneMetrics.maxSidebarWidth(available: 900, ai: 356)
+        #expect(maxSidebar + 356 + PaneMetrics.minCenterWidth <= 900 + 0.001)
+        let maxAI = PaneMetrics.maxAIWidth(available: 1000, sidebar: 248)
+        #expect(248 + maxAI + PaneMetrics.minCenterWidth <= 1000 + 0.001)
+    }
+
+    @Test func textViewFitsColumnIntoNarrowCenterPane() {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 600)
+        let scroll = NSScrollView(frame: frame)
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 680, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        container.heightTracksTextView = false
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 100), textContainer: container)
+        tv.configure(settings: AppSettings(), theme: AppTheme.paper)
+        scroll.documentView = tv
+        tv.updateColumnInsets()
+        #expect(container.size.width <= 420 - 56 + 0.5)
+        #expect(tv.textContainerInset.width + container.size.width <= 420 + 0.5)
     }
 }

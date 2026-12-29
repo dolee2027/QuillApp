@@ -54,6 +54,8 @@ public struct OutlineNode: Codable, Equatable, Identifiable, Sendable {
     public var synopsis: String
     public var status: SectionStatus
     public var wordTarget: Int?
+    /// 资料库条目使用：创建时间（写作大纲节点为 nil）。与写作侧共用同一节点格式。
+    public var createdAt: Date?
     public var children: [OutlineNode]
 
     public init(id: String = IDGen.new("node"),
@@ -62,6 +64,7 @@ public struct OutlineNode: Codable, Equatable, Identifiable, Sendable {
                 synopsis: String = "",
                 status: SectionStatus = .draft,
                 wordTarget: Int? = nil,
+                createdAt: Date? = nil,
                 children: [OutlineNode] = []) {
         self.id = id
         self.title = title
@@ -69,6 +72,7 @@ public struct OutlineNode: Codable, Equatable, Identifiable, Sendable {
         self.synopsis = synopsis
         self.status = status
         self.wordTarget = wordTarget
+        self.createdAt = createdAt
         self.children = children
     }
 
@@ -80,6 +84,7 @@ public struct OutlineNode: Codable, Equatable, Identifiable, Sendable {
         synopsis = try c.decodeIfPresent(String.self, forKey: .synopsis) ?? ""
         status = try c.decodeIfPresent(SectionStatus.self, forKey: .status) ?? .draft
         wordTarget = try c.decodeIfPresent(Int.self, forKey: .wordTarget)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         children = try c.decodeIfPresent([OutlineNode].self, forKey: .children) ?? []
     }
 }
