@@ -4,7 +4,7 @@
 
 Quill（羽毛笔）是一款本地优先的 macOS 长篇写作软件：既有 Scrivener 式的沉浸写作与卷/章/小节 Binder，也有 Word / Typora 式的当前文档大纲；读书笔记、日常笔记与收录的内容作为「资料」以富文本存于本机，写作时通过 RAG 把相关材料递到手边；右侧 AI 写作副驾驶支持多模型、**标准 / 计划 / 仅回答**三种模式、文件与图片上下文和语音输入，可以按段落给出「改进 / 精简 / 扩写 / 查出处 / 续写」建议，由你决定采用或忽略，引用可以点回资料原文，不编造出处。界面支持简体中文 / English，内置以真实工程包展示的帮助文件。
 
-> **当前版本 0.1.2（早期版本，请注意）**
+> **当前版本 0.1.3（早期版本，请注意）**
 >
 > - 这是项目的第一个可用版本，功能仍在快速演进，**`.qwproj` 工程包内部结构与 `.qwdoc.json` 正文格式在 1.0 之前仍可能调整**；请不要把工程包当作长期归档格式依赖。
 > - 为此每个工程包（`work.json`）、写作项目（`project.json`）与正文文件都记录 `schemaVersion`：**旧版 Quill 遇到比自身更新的工程会直接拒绝打开并提示升级**，不会被写坏；格式变更时 Quill 会提供自动迁移。
@@ -70,14 +70,14 @@ Quill（羽毛笔）是一款本地优先的 macOS 长篇写作软件：既有 S
 
 ## 下载安装（Universal 版）
 
-不想自己编译的话，到本仓库的 **[Releases](https://github.com/dolee2027/QuillApp/releases)** 页面下载 `Quill-0.1.2-macOS-universal.zip`（约 7 MB，**Apple silicon + Intel 通用二进制**，macOS 14+）：
+不想自己编译的话，到本仓库的 **[Releases](https://github.com/dolee2027/QuillApp/releases)** 页面下载 `Quill-0.1.3-macOS-universal.zip`（约 7 MB，**Apple silicon + Intel 通用二进制**，macOS 14+）：
 
 1. 下载后双击解压，把 `Quill.app` 拖进「应用程序」文件夹。
 2. 首次打开：当前版本是 **ad-hoc 签名、尚未经过 Apple 公证**，macOS 会提示无法验证开发者——请**右键点击 `Quill.app` → 打开**（或在「系统设置 → 隐私与安全性」里点「仍要打开」）。若系统提示「Quill 已损坏，无法打开」，在终端执行：
    ```bash
    xattr -dr com.apple.quarantine /Applications/Quill.app
    ```
-3. 可选校验：`shasum -a 256 Quill-0.1.2-macOS-universal.zip`，对照 Release 说明中公布的 SHA-256。
+3. 可选校验：`shasum -a 256 Quill-0.1.3-macOS-universal.zip`，对照 Release 说明中公布的 SHA-256。
 
 > 仓库本身只提交源码，不提交 `.app` 二进制；安装包以 GitHub Release 附件形式发布。
 
@@ -92,7 +92,7 @@ open "build/Quill.app"
 
 脚本会执行 `swift build -c release --disable-sandbox`，生成应用图标（`scripts/make_icon.swift`，以 CoreGraphics 绘制深靛蓝底、象牙金羽毛笔的 Quill 图标）、组装 `build/Quill.app/Contents`，并做 ad-hoc 签名。版本号集中在仓库根目录的 `VERSION` 文件（第一行为版本号，第二行为构建号，写入 `Info.plist` 的 `CFBundleShortVersionString` / `CFBundleVersion`）。脚本默认产出 **Universal（arm64 + x86_64）** 二进制：装有完整 Xcode 时用单次多架构构建；只有 Command Line Tools 时自动改为分别构建 arm64 与 x86_64 再用 `lipo` 合成，因此 Apple Silicon 与 Intel Mac 都能直接运行，无需 Rosetta。
 
-只构建、跑测试（98 个，含 AI 副驾驶、编辑器/专注纸张、图片与图文复制粘贴、侧栏与栏宽、资料区专注模式、单资料库与资料导入、v1 夹具 v2 迁移、增量快照、AI 会话拆分、图片表格、窗口、本地化格式占位符、数据格式版本与 Markdown 投影回归；测试使用进程内内存 Keychain，不访问系统钥匙串）：
+只构建、跑测试（102 个，含 AI 副驾驶与技能、编辑器/专注纸张、图片与图文复制粘贴、侧栏与栏宽、资料区专注模式、单资料库与资料导入、v1 夹具 v2 迁移、增量快照、AI 会话拆分、图片表格、窗口、本地化格式占位符、数据格式版本与 Markdown 投影回归；测试使用进程内内存 Keychain，不访问系统钥匙串）：
 
 ```bash
 swift build --disable-sandbox
@@ -111,7 +111,7 @@ swift test --disable-sandbox
 
 ## 配置 AI 与嵌入模型
 
-设置入口：顶部齿轮图标或 `⌘,`。设置窗口采用左侧分类列表（外观与排版 / 语言 / AI 写作模型 / Ollama 本地模型 / 嵌入与检索 / 资料索引 / Markdown 投影 / 文库位置），「语言」可切换简体中文与 English，切换后界面、菜单、提示、AI 提示词与导出文案立即同步；首次启动无设置文件时跟随系统首选语言，已有用户保持简体中文；「AI 写作模型」可管理多套聊天模型配置（新增 / 复制 / 删除 / 设为当前 / 测试连接），嵌入模型改动请在「嵌入与检索」卡片右下角点 **保存嵌入设置**。
+设置入口：顶部齿轮图标或 `⌘,`。设置窗口采用左侧分类列表（外观与排版 / 语言 / AI 写作模型 / AI 技能 / Ollama 本地模型 / 嵌入与检索 / 资料索引 / Markdown 投影 / 文库位置），「语言」可切换简体中文与 English，切换后界面、菜单、提示、AI 提示词与导出文案立即同步；首次启动无设置文件时跟随系统首选语言，已有用户保持简体中文；「AI 写作模型」可管理多套聊天模型配置（新增 / 复制 / 删除 / 设为当前 / 测试连接），嵌入模型改动请在「嵌入与检索」卡片右下角点 **保存嵌入设置**。
 
 ### 方案 A：本机 Ollama（推荐，无需 API Key）
 

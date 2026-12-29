@@ -2,7 +2,7 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格，版本号采用 `主版本.次版本.修订号`。
 
-## [Unreleased]
+## [0.1.3] - 2026-12-29
 
 ### 新增
 
