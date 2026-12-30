@@ -351,6 +351,33 @@ public enum EnglishStrings {
         "导入 JSON 格式的技能文件（扩展名 .json 或 .qwskill）。至少包含 name 与 instruction（也可以写 prompt），id、summary、symbol 可选。":
             "Import skill files in JSON format (.json or .qwskill). They must include name and instruction (or prompt); id, summary, and symbol are optional.",
         "示例：": "Example:",
+
+        // 焦点与打字机模式
+        "关闭焦点": "Focus Off",
+        "焦点关": "Focus Off",
+        "行焦点": "Focus Line",
+        "句焦点": "Focus Sentence",
+        "段焦点": "Focus Paragraph",
+        "焦点模式": "Focus Mode",
+        "焦点": "Focus",
+        "打字机": "Typewriter",
+        "缩放刻度": "Zoom Ruler",
+        "显示缩放刻度与焦点、打字机模式。": "Shows the zoom ruler, Focus, and Typewriter controls.",
+        "%@：%@": "%@: %@",
+        "只亮起光标所在的行、句或段，其余文字淡化。": "Keeps only the line, sentence, or paragraph at the caret bright and dims the rest.",
+
+        // 正文标题栏与分屏
+        "后退": "Back",
+        "前进": "Forward",
+        "上一文档": "Previous Document",
+        "下一文档": "Next Document",
+        "打开分屏": "Open Split View",
+        "关闭分屏": "Close Split View",
+        "分屏": "Split View",
+        "修改文档标题": "Rename Document",
+        "至少需要两个小节才能分屏": "At least two sections are needed to split the view.",
+        "焦点模式仅在专注模式下生效。": "Focus modes are available only in Focus (full-screen) mode.",
+        "内容超过半屏后，输入时让光标所在行保持在屏幕正中。": "Once the text fills more than half the screen, keep the cursor's line centered while typing.",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

@@ -187,6 +187,7 @@ final class EditorController: NSObject, ObservableObject {
         tv.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
         tv.typingAttributes = AttributedCodec.typingAttributes(style: .body, sectionID: currentSectionIDs.first ?? "", settings: settings, theme: theme)
         editorContainer?.relayoutTextHeight()
+        tv.scrollCaretToTypewriter()
         refreshDerived()
         if isFindBarVisible {
             refreshFind(resetToFirst: false, scrollToMatch: false)
@@ -443,14 +444,15 @@ final class EditorController: NSObject, ObservableObject {
     // MARK: - Events from text view
 
     func handleTextChange() {
-        guard textView != nil else { return }
+        guard let tv = textView else { return }
         refreshDerived()
         docRevision += 1
         if let merged = currentMerged() {
             onDocumentChanged?(merged)
         }
-        textView?.scrollCaretToTypewriter()
+        // 先按新内容重算文末留白与文档高度，再把光标行滚到视口中心。
         editorContainer?.relayoutTextHeight()
+        tv.scrollCaretToTypewriter()
         refreshFindAfterEdit()
         onCursorPause?(currentParagraphText)
     }

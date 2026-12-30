@@ -221,6 +221,16 @@ final class AppModel: ObservableObject {
     let editor = EditorController()
     /// 资料区复用同一套富文本编辑器与工具栏，只是内容与创作区独立保存。
     let noteEditor = EditorController()
+    /// 分屏窗格的独立编辑器：与主编辑器并排显示另一篇小节，各存各的正文。
+    let splitEditor = EditorController()
+    /// 是否开启分屏（只在写作区非专注模式下显示）。
+    @Published var isSplitView = false
+    /// 分屏窗格当前显示的小节 id（不会与主窗格会话重复）。
+    @Published var splitSectionID: String?
+    /// 正文标题栏的后退 / 前进历史。
+    @Published var backStack: [DocumentLocation] = []
+    @Published var forwardStack: [DocumentLocation] = []
+    private var isHistoryNavigating = false
     let focus = FocusController()
     var layout: LibraryLayout
     var settingsStore: SettingsStore
@@ -377,6 +387,16 @@ final class AppModel: ObservableObject {
         noteEditor.onAddSelectionToAI = { [weak self] in
             self?.addSelectionToAIComposer()
         }
+
+        splitEditor.onDocumentChanged = { [weak self] merged in
+            self?.splitEditorProduced(merged)
+        }
+        splitEditor.onEscapeRequested = { [weak self] in
+            self?.handleEscape() ?? false
+        }
+        splitEditor.onCitationClicked = { [weak self] noteID in
+            self?.openNote(id: noteID)
+        }
     }
 
     private func setupObservers() {
@@ -474,6 +494,9 @@ final class AppModel: ObservableObject {
         }
         if noteEditor.textView != nil {
             noteEditor.applyPresentation(settings: newSettings, theme: theme)
+        }
+        if splitEditor.textView != nil {
+            splitEditor.applyPresentation(settings: newSettings, theme: theme)
         }
         if old.embedding != newSettings.embedding || old.chat != newSettings.chat {
             queryEmbeddingCache.removeAll()
@@ -664,6 +687,13 @@ final class AppModel: ObservableObject {
         editor.assetsDir = nil
         editor.detach()
         noteEditor.detach()
+        splitEditor.assetsDir = nil
+        splitEditor.detach()
+        isSplitView = false
+        splitSectionID = nil
+        backStack = []
+        forwardStack = []
+        isHistoryNavigating = false
         workspace = .writing
         resetAIStateForWorkChange()
         ambientResults = []
@@ -973,6 +1003,7 @@ final class AppModel: ObservableObject {
             projectStore = store
             currentProject = info
             editor.assetsDir = store.assetsDir
+            splitEditor.assetsDir = store.assetsDir
             outline = loadedOutline
             sectionDocs = loadedDocs
             selectedNodeID = nil
@@ -1191,6 +1222,16 @@ final class AppModel: ObservableObject {
         }
         try? store.saveOutline(outline)
         if renamingNodeID == id { renamingNodeID = nil }
+        if let splitID = splitSectionID, removedSectionIDs.contains(splitID) {
+            if let next = splitCandidateIDs.first {
+                splitSectionID = next
+                presentSplit(sectionID: next)
+            } else {
+                isSplitView = false
+                splitSectionID = nil
+                splitEditor.detach()
+            }
+        }
         let affected = selectedNodeID == id || !removedSectionIDs.isDisjoint(with: Set(currentSessionIDs))
         if affected {
             if let first = OutlineTree.sectionIDs(in: outline).first {
@@ -1429,6 +1470,7 @@ final class AppModel: ObservableObject {
     }
 
     func selectSection(_ id: String) {
+        recordNavigation(to: .section(id))
         flushNoteDraftIfNeeded()
         selectedBinderNodes = [id]
         volumeLabelsBySection = [:]
@@ -1459,6 +1501,7 @@ final class AppModel: ObservableObject {
         }
         let merged = Scrivenings.merge(pairs)
         editor.present(merged: merged, sectionIDs: sectionIDs, settings: settings, theme: theme, volumeLabels: volumeLabels)
+        reconcileSplitWithPrimary()
         DispatchQueue.main.async { [weak self] in
             self?.editor.makeFirstResponder()
         }
@@ -1473,6 +1516,15 @@ final class AppModel: ObservableObject {
         statusText = L("正在保存…")
         scheduleSave()
         scheduleAmbient(after: editor.currentParagraphText)
+    }
+
+    private func splitEditorProduced(_ merged: MergedDoc) {
+        guard isSplitView, let sid = splitSectionID else { return }
+        if let doc = Scrivenings.split(merged, sectionIDs: [sid])[sid] {
+            sectionDocs[sid] = doc
+        }
+        statusText = L("正在保存…")
+        scheduleSave()
     }
 
     private func scheduleSave() {
@@ -1496,6 +1548,15 @@ final class AppModel: ObservableObject {
             docs = Scrivenings.split(merged, sectionIDs: currentSessionIDs)
         } else {
             for sid in currentSessionIDs {
+                docs[sid] = sectionDocs[sid] ?? store.loadDoc(sectionID: sid)
+            }
+        }
+        // 分屏窗格的小节不在主会话里，单独从分屏编辑器取正文保存。
+        if isSplitView, let sid = splitSectionID, !currentSessionIDs.contains(sid) {
+            if let merged = splitEditor.currentMerged(),
+               let doc = Scrivenings.split(merged, sectionIDs: [sid])[sid] {
+                docs[sid] = doc
+            } else {
                 docs[sid] = sectionDocs[sid] ?? store.loadDoc(sectionID: sid)
             }
         }
@@ -1591,6 +1652,235 @@ final class AppModel: ObservableObject {
             switchToWriting()
         }
         activeEditor.requestJump(toUTF16: item.utf16Location)
+    }
+
+    // MARK: - 正文标题栏、相邻切换、导航历史与分屏
+
+    private var currentDocumentLocation: DocumentLocation? {
+        if isNoteWorkspace {
+            if let id = noteDraft?.id ?? selectedNoteID { return .note(id) }
+            return nil
+        }
+        guard workspace == .writing,
+              let id = selectedNodeID,
+              currentSessionIDs == [id],
+              let node = node(id: id),
+              node.kind == .section else { return nil }
+        return .section(id)
+    }
+
+    private func recordNavigation(to target: DocumentLocation) {
+        guard !isHistoryNavigating else { return }
+        guard let current = currentDocumentLocation, current != target else { return }
+        backStack.append(current)
+        if backStack.count > 60 { backStack.removeFirst(backStack.count - 60) }
+        forwardStack.removeAll()
+    }
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+
+    func goBack() {
+        guard let target = backStack.popLast() else { return }
+        if let current = currentDocumentLocation { forwardStack.append(current) }
+        navigateHistory(to: target)
+    }
+
+    func goForward() {
+        guard let target = forwardStack.popLast() else { return }
+        if let current = currentDocumentLocation { backStack.append(current) }
+        navigateHistory(to: target)
+    }
+
+    private func navigateHistory(to target: DocumentLocation) {
+        isHistoryNavigating = true
+        defer { isHistoryNavigating = false }
+        switch target {
+        case .section(let id):
+            guard node(id: id) != nil else { return }
+            selectSection(id)
+        case .note(let id):
+            openNote(id: id)
+        }
+    }
+
+    func documentTitle(in pane: DocumentPane) -> String {
+        switch pane {
+        case .split:
+            guard let id = splitSectionID, let node = node(id: id) else { return "" }
+            return node.title
+        case .primary:
+            if isNoteWorkspace { return noteDraft?.displayTitle ?? "" }
+            if let id = selectedNodeID, let node = node(id: id) { return node.title }
+            return currentSessionIDs.isEmpty ? "" : L("连续编辑")
+        }
+    }
+
+    func documentKey(in pane: DocumentPane) -> String {
+        switch pane {
+        case .split:
+            return "split-\(splitSectionID ?? "")"
+        case .primary:
+            if isNoteWorkspace { return "note-\(noteDraft?.id ?? selectedNoteID ?? "")" }
+            return "writing-\(selectedNodeID ?? "")-\(currentSessionIDs.joined(separator: ","))"
+        }
+    }
+
+    func canRenameDocument(in pane: DocumentPane) -> Bool {
+        switch pane {
+        case .split:
+            guard let id = splitSectionID, let node = node(id: id) else { return false }
+            return node.kind == .section
+        case .primary:
+            if isNoteWorkspace { return noteDraft != nil }
+            guard let id = selectedNodeID, currentSessionIDs == [id], let node = node(id: id) else { return false }
+            return node.kind == .section
+        }
+    }
+
+    func renameDocument(in pane: DocumentPane, to newTitle: String) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        switch pane {
+        case .split:
+            guard let id = splitSectionID, node(id: id) != nil else { return }
+            OutlineTree.update(&outline, id: id) { $0.title = trimmed }
+            saveOutlineNow()
+            statusText = LF("已重命名为「%@」", trimmed)
+        case .primary:
+            if isNoteWorkspace {
+                if let id = noteDraft?.id ?? selectedNoteID { renameNote(id: id, title: trimmed) }
+            } else if let id = selectedNodeID, currentSessionIDs == [id], node(id: id)?.kind == .section {
+                OutlineTree.update(&outline, id: id) { $0.title = trimmed }
+                saveOutlineNow()
+                statusText = LF("已重命名为「%@」", trimmed)
+            }
+        }
+    }
+
+    private func sectionID(after id: String, offset: Int) -> String? {
+        let ids = OutlineTree.sectionIDs(in: outline)
+        guard let idx = ids.firstIndex(of: id) else { return nil }
+        let target = idx + offset
+        guard ids.indices.contains(target) else { return nil }
+        return ids[target]
+    }
+
+    /// 分屏窗格可用的小节：按 Binder 顺序排除主窗格正在显示的小节。
+    private var splitCandidateIDs: [String] {
+        OutlineTree.sectionIDs(in: outline).filter { !currentSessionIDs.contains($0) }
+    }
+
+    func canStepDocument(in pane: DocumentPane, offset: Int) -> Bool {
+        switch pane {
+        case .split:
+            guard isSplitView, let id = splitSectionID else { return false }
+            let ids = splitCandidateIDs
+            guard let idx = ids.firstIndex(of: id) else { return false }
+            return ids.indices.contains(idx + offset)
+        case .primary:
+            if isNoteWorkspace {
+                guard let id = noteDraft?.id ?? selectedNoteID else { return false }
+                let ids = notes.filter { $0.project == currentResearchID }.map(\.id)
+                guard let idx = ids.firstIndex(of: id) else { return false }
+                return ids.indices.contains(idx + offset)
+            }
+            guard let id = selectedNodeID, currentSessionIDs == [id] else { return false }
+            return sectionID(after: id, offset: offset) != nil
+        }
+    }
+
+    func stepDocument(in pane: DocumentPane, offset: Int) {
+        switch pane {
+        case .split:
+            guard isSplitView, let id = splitSectionID else { return }
+            let ids = splitCandidateIDs
+            guard let idx = ids.firstIndex(of: id), ids.indices.contains(idx + offset) else { return }
+            selectSplitSection(ids[idx + offset])
+        case .primary:
+            if isNoteWorkspace {
+                guard let id = noteDraft?.id ?? selectedNoteID else { return }
+                let ids = notes.filter { $0.project == currentResearchID }.map(\.id)
+                guard let idx = ids.firstIndex(of: id), ids.indices.contains(idx + offset) else { return }
+                openNote(id: ids[idx + offset])
+                return
+            }
+            guard let id = selectedNodeID, currentSessionIDs == [id],
+                  let target = sectionID(after: id, offset: offset) else { return }
+            selectSection(target)
+        }
+    }
+
+    var canOpenSplitView: Bool {
+        workspace == .writing && !isNoteWorkspace && !splitCandidateIDs.isEmpty
+    }
+
+    func toggleSplitView() {
+        if isSplitView { closeSplitView() } else { openSplitView() }
+    }
+
+    func openSplitView() {
+        guard workspace == .writing, !isNoteWorkspace else { return }
+        let candidates = splitCandidateIDs
+        guard !candidates.isEmpty else {
+            statusText = L("至少需要两个小节才能分屏")
+            return
+        }
+        let allIDs = OutlineTree.sectionIDs(in: outline)
+        let anchor = selectedNodeID ?? currentSessionIDs.first ?? ""
+        var target = candidates.first ?? ""
+        if let idx = allIDs.firstIndex(of: anchor),
+           let nextID = allIDs.dropFirst(idx + 1).first(where: { candidates.contains($0) }) {
+            target = nextID
+        }
+        isSplitView = true
+        splitSectionID = target
+        presentSplit(sectionID: target)
+        DispatchQueue.main.async { [weak self] in self?.splitEditor.makeFirstResponder() }
+    }
+
+    func closeSplitView() {
+        saveEditorNow()
+        isSplitView = false
+        splitSectionID = nil
+        splitEditor.detach()
+        DispatchQueue.main.async { [weak self] in self?.editor.makeFirstResponder() }
+    }
+
+    func selectSplitSection(_ id: String) {
+        guard isSplitView, id != splitSectionID,
+              !currentSessionIDs.contains(id), node(id: id)?.kind == .section else { return }
+        saveEditorNow()
+        splitSectionID = id
+        presentSplit(sectionID: id)
+        DispatchQueue.main.async { [weak self] in self?.splitEditor.makeFirstResponder() }
+    }
+
+    private func presentSplit(sectionID id: String) {
+        guard let store = projectStore, let node = node(id: id), node.kind == .section else { return }
+        let doc = sectionDocs[id] ?? store.loadDoc(sectionID: id)
+        sectionDocs[id] = doc
+        splitEditor.assetsDir = editor.assetsDir
+        splitEditor.present(merged: Scrivenings.merge([(id, doc)]), sectionIDs: [id], settings: settings, theme: theme)
+    }
+
+    /// 分屏视图重新出现（例如从大纲 / 资料区切回写作区）时，把分屏小节内容重新交给编辑器。
+    func reloadSplitEditorIfNeeded() {
+        guard isSplitView, workspace == .writing, let id = splitSectionID else { return }
+        presentSplit(sectionID: id)
+    }
+
+    /// 主窗格切换到别的小节后，保证分屏窗格不会与主会话显示同一篇（避免两边互相覆盖保存）。
+    private func reconcileSplitWithPrimary() {
+        guard isSplitView else { return }
+        if let id = splitSectionID, node(id: id) != nil, !currentSessionIDs.contains(id) { return }
+        let candidates = splitCandidateIDs
+        guard let next = candidates.first else {
+            closeSplitView()
+            return
+        }
+        splitSectionID = next
+        presentSplit(sectionID: next)
     }
 
     // MARK: - 资料区（唯一资料库、文件夹与三类资料）
@@ -1767,6 +2057,7 @@ final class AppModel: ObservableObject {
 
     func openNote(id: String) {
         if workspace == .note(id) { return }
+        recordNavigation(to: .note(id))
         saveEditorNow()
         flushNoteDraftIfNeeded()
         guard var note = notes.first(where: { $0.id == id }) ?? researchStore.load(id: id) else {
@@ -3067,6 +3358,7 @@ final class AppModel: ObservableObject {
 
     func enterFocus() {
         guard !isFocusMode, canEnterFocus else { return }
+        if isSplitView { saveEditorNow() }
         flushNoteDraftIfNeeded()
         if !isNoteWorkspace, workspace == .outline {
             switchMainMode(.writing)

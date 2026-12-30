@@ -263,10 +263,9 @@ struct SettingsView: View {
                 sliderRow(L("字号"), value: settingBinding(\.fontSize), range: 13...24, step: 1, display: "\(Int(model.settings.fontSize)) pt")
                 sliderRow(L("行距"), value: settingBinding(\.lineHeight), range: 1.4...2.2, step: 0.05, display: String(format: "%.2f", model.settings.lineHeight))
                 sliderRow(L("栏宽"), value: settingBinding(\.columnWidth), range: 520...820, step: 20, display: "\(Int(model.settings.columnWidth))")
-                sliderRow(L("背景淡化"), value: settingBinding(\.focusDimLevel), range: 0...0.8, step: 0.05, display: model.settings.focusDimLevel <= 0.01 ? L("关闭") : "\(Int(model.settings.focusDimLevel * 100))%")
                 VStack(alignment: .leading, spacing: 9) {
                     toggleRow(L("首行缩进"), subtitle: L("中文段落首行缩进两字；关闭后改为段间距。"), isOn: settingBinding(\.firstLineIndent))
-                    toggleRow(L("打字机滚动"), subtitle: L("输入时让光标所在行保持在视口中部偏上。"), isOn: settingBinding(\.typewriterScrolling))
+                    toggleRow(L("打字机滚动"), subtitle: L("内容超过半屏后，输入时让光标所在行保持在屏幕正中。"), isOn: settingBinding(\.typewriterScrolling))
                     toggleRow(L("当前行高亮"), subtitle: L("在正文中淡淡标出光标所在的一行。"), isOn: settingBinding(\.currentLineHighlight))
                     toggleRow(L("顶部栏自动隐藏"), subtitle: L("像 Word 一样，鼠标离开窗口顶部时收起系统菜单栏（Quill / 文件 / 编辑 …）、窗口红绿灯按钮与第一排导航栏（项目菜单 / 视图切换 / 主题 / 专注 / AI / 设置），移回屏幕顶部时恢复；文档工具栏始终保留。"), isOn: Binding(
                         get: { model.settings.autoHideTopBars },
@@ -277,7 +276,7 @@ struct SettingsView: View {
                             if !value { model.topBarVisible = true }
                         }
                     ))
-                    toggleRow(L("底部调节条"), subtitle: L("显示缩放、栏宽、淡化与当前段亮起等 Scrivener 式快捷调节。"), isOn: settingBinding(\.showStatusBar))
+                    toggleRow(L("底部调节条"), subtitle: L("显示缩放刻度与焦点、打字机模式。"), isOn: settingBinding(\.showStatusBar))
                     toggleRow(L("协作模式"), subtitle: L("写作时，在右下角悄悄递上与当前段落相关的资料。"), isOn: settingBinding(\.cooperativeMode))
                     toggleRow(L("检索资料"), subtitle: L("让 AI 从你的资料中查找可引用的材料。关闭后 AI 只依据正文。"), isOn: settingBinding(\.enableRetrieval))
                     toggleRow(L("附带本小节全文"), subtitle: L("AI 请求时附上当前小节全文（更准，但消耗更多 token）。"), isOn: settingBinding(\.includeSectionInContext))

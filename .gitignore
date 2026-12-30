@@ -13,6 +13,8 @@ run.log
 *.swp
 *~
 问题.md
+数据存储模式设计.md
+数据存储模式改造日志.md
 /image.png
 /image-1.png
 

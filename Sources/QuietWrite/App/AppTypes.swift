@@ -22,6 +22,18 @@ enum WorkspaceMode: Equatable {
     case note(String)
 }
 
+/// 正文标题栏对应的编辑窗格：主窗格或分屏窗格。
+enum DocumentPane: Equatable {
+    case primary
+    case split
+}
+
+/// 文档导航历史中的位置（写作小节或资料）。
+enum DocumentLocation: Equatable {
+    case section(String)
+    case note(String)
+}
+
 enum MainMode {
     case writing
     case outline

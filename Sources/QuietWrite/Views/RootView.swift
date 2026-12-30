@@ -372,20 +372,6 @@ struct DocumentToolbar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // 左侧：当前文档路径（框外，与 Scrivener 的面包屑一致）
-            HStack(spacing: 3) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundColor(model.theme.secondaryText.opacity(0.7))
-                Text(model.isNoteWorkspace ? model.currentNoteBreadcrumb : model.currentBreadcrumb)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(model.theme.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 150, alignment: .leading)
-            }
-            .qwTooltip(model.isNoteWorkspace ? L("当前资料路径") : L("当前文档路径"))
-
             // 统一的一体圆角框：Word 式样式预览下拉、列表、字体排印、行内格式、插入与图片命令
             HStack(spacing: 0) {
                 styleMenu
@@ -773,13 +759,16 @@ struct DocumentToolbar: View {
     }
 }
 
-/// 带默认值刻度、支持双击恢复默认的轻量 NSSlider。
+/// 带默认值刻度、可选 Scrivener 式刻度尺、支持双击恢复默认的轻量 NSSlider。
 private struct DefaultValueSlider: NSViewRepresentable {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let step: Double
     let defaultValue: Double
     let tickColor: NSColor
+    var rulerTickCount: Int = 0
+    var rulerMajorEvery: Int = 4
+    var rulerColor: NSColor = .tertiaryLabelColor
 
     final class Coordinator: NSObject {
         var parent: DefaultValueSlider
@@ -816,12 +805,18 @@ private struct DefaultValueSlider: NSViewRepresentable {
         slider.action = #selector(Coordinator.changed(_:))
         slider.onDoubleClick = { [weak coordinator = context.coordinator] in coordinator?.reset() }
         slider.tickColor = tickColor
+        slider.rulerTickCount = rulerTickCount
+        slider.rulerMajorEvery = rulerMajorEvery
+        slider.rulerColor = rulerColor
         return slider
     }
 
     func updateNSView(_ slider: DoubleClickSlider, context: Context) {
         context.coordinator.parent = self
         slider.tickColor = tickColor
+        slider.rulerTickCount = rulerTickCount
+        slider.rulerMajorEvery = rulerMajorEvery
+        slider.rulerColor = rulerColor
         slider.onDoubleClick = { [weak coordinator = context.coordinator] in coordinator?.reset() }
         if abs(slider.doubleValue - value) > 1e-6 {
             slider.doubleValue = value
@@ -835,9 +830,21 @@ private struct DefaultValueSlider: NSViewRepresentable {
 final class DoubleClickSlider: NSSlider {
     var onDoubleClick: (() -> Void)?
     var tickColor: NSColor = .controlAccentColor
+    /// Scrivener 式缩放刻度线的间隔数（0 表示不绘制刻度尺）。
+    var rulerTickCount: Int = 0 {
+        didSet { if oldValue != rulerTickCount { needsDisplay = true } }
+    }
+    var rulerMajorEvery: Int = 4 {
+        didSet { if oldValue != rulerMajorEvery { needsDisplay = true } }
+    }
+    var rulerColor: NSColor = .tertiaryLabelColor {
+        didSet { if oldValue != rulerColor { needsDisplay = true } }
+    }
     var defaultFraction: CGFloat? {
         didSet { if oldValue != defaultFraction { needsDisplay = true } }
     }
+
+    override var acceptsFirstResponder: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2, let onDoubleClick {
@@ -849,10 +856,27 @@ final class DoubleClickSlider: NSSlider {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard let fraction = defaultFraction else { return }
         let knob = (cell as? NSSliderCell)?.knobThickness ?? 16
         let inset = knob / 2 + 1
-        let x = inset + fraction * max(0, bounds.width - 2 * inset)
+        let trackWidth = max(0, bounds.width - 2 * inset)
+
+        if rulerTickCount > 0 {
+            let ruler = NSBezierPath()
+            for i in 0...rulerTickCount {
+                let x = inset + CGFloat(i) / CGFloat(rulerTickCount) * trackWidth
+                let major = rulerMajorEvery > 0 && i % rulerMajorEvery == 0
+                let top = bounds.maxY - 1
+                let bottom = top - (major ? 7 : 4)
+                ruler.move(to: NSPoint(x: x, y: bottom))
+                ruler.line(to: NSPoint(x: x, y: top))
+            }
+            ruler.lineWidth = 1
+            rulerColor.withAlphaComponent(0.55).setStroke()
+            ruler.stroke()
+        }
+
+        guard let fraction = defaultFraction else { return }
+        let x = inset + fraction * trackWidth
         let tick = NSBezierPath()
         tick.move(to: NSPoint(x: x, y: bounds.midY - 5))
         tick.line(to: NSPoint(x: x, y: bounds.midY + 5))
@@ -863,14 +887,107 @@ final class DoubleClickSlider: NSSlider {
     }
 }
 
-/// Scrivener 式的底部自由调节条：缩放、栏宽、背景淡化、当前段亮起与打字机滚动。
+/// 找到最近的 AppKit 控件并禁止其成为第一响应者，避免专注态点底栏按钮后光标消失。
+private struct RefuseFirstResponderGuard: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let anchor = NSView(frame: .zero)
+        DispatchQueue.main.async {
+            var node: NSView? = anchor.superview
+            while let current = node {
+                if let control = current as? NSControl {
+                    control.refusesFirstResponder = true
+                    break
+                }
+                node = current.superview
+            }
+        }
+        return anchor
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// Scrivener 式 Focus 菜单：自己控制的 AppKit 按钮弹出 NSMenu，按钮明确拒绝第一响应者，
+/// 选完焦点后正文编辑器保持焦点，光标不消失、可直接继续打字。
+private struct FocusMenuControl: NSViewRepresentable {
+    let selection: FocusHighlight
+    let accent: NSColor
+    let secondary: NSColor
+    let onSelect: (FocusHighlight) -> Void
+
+    final class Coordinator: NSObject {
+        var parent: FocusMenuControl
+
+        init(_ parent: FocusMenuControl) {
+            self.parent = parent
+        }
+
+        @objc func showMenu(_ sender: NSButton) {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for (index, mode) in FocusHighlight.allCases.enumerated() {
+                if index == 1 { menu.addItem(.separator()) }
+                let item = NSMenuItem(title: mode.shortTitle, action: #selector(select(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = mode.rawValue
+                item.state = (mode == parent.selection) ? .on : .off
+                menu.addItem(item)
+            }
+            let previous = sender.window?.firstResponder
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+            // 菜单关闭后把第一响应者还给打开菜单前的对象（通常是正文编辑器）。
+            if let previous, previous !== sender, let window = sender.window {
+                window.makeFirstResponder(previous)
+            }
+        }
+
+        @objc func select(_ sender: NSMenuItem) {
+            guard let raw = sender.representedObject as? String,
+                  let mode = FocusHighlight(rawValue: raw) else { return }
+            parent.onSelect(mode)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 48, height: 34))
+        button.isBordered = false
+        button.refusesFirstResponder = true
+        button.imagePosition = .imageAbove
+        button.imageScaling = .scaleProportionallyDown
+        button.font = .systemFont(ofSize: 9.5)
+        button.alignment = .center
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.showMenu(_:))
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 7
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.parent = self
+        let active = selection != .off
+        let symbol = NSImage(systemSymbolName: selection.symbolName, accessibilityDescription: L("焦点"))
+        symbol?.size = NSSize(width: 14, height: 14)
+        button.image = symbol
+        button.title = L("焦点")
+        button.contentTintColor = active ? accent : secondary
+        button.layer?.backgroundColor = active ? accent.withAlphaComponent(0.14).cgColor : NSColor.clear.cgColor
+        button.toolTip = LF("%@：%@", L("焦点模式"), selection.title)
+    }
+}
+
+/// Scrivener 式的底部自由调节条：缩放刻度尺、栏宽、淡化、焦点模式与打字机模式。
 struct StatusBarView: View {
     @EnvironmentObject var model: AppModel
+    @State private var restoreWork: DispatchWorkItem?
 
     private var zoomPercent: Int { Int(((model.settings.fontSize / AppSettings.defaultFontSize) * 100).rounded()) }
+    private var isZoomDefault: Bool { abs(model.settings.fontSize - AppSettings.defaultFontSize) < 0.5 }
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
             Text(LF("%d 字", model.activeEditor.wordCount))
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundColor(model.theme.secondaryText)
@@ -887,33 +1004,27 @@ struct StatusBarView: View {
                     .foregroundColor(model.theme.secondaryText)
             }
             Spacer(minLength: 6)
-            compactSlider(L("缩放"), value: Binding(
-                get: { model.settings.fontSize },
-                set: { v in setSettings { $0.fontSize = v } }
-            ), range: 13...24, step: 1, defaultValue: AppSettings.defaultFontSize,
-               defaultDisplay: "100%", display: "\(zoomPercent)%", width: 150)
+            zoomControl
             compactSlider(L("纸宽"), value: Binding(
                 get: { model.settings.columnWidth },
                 set: { v in setSettings { $0.columnWidth = v } }
             ), range: 520...820, step: 20, defaultValue: AppSettings.defaultColumnWidth,
-               defaultDisplay: "\(Int(AppSettings.defaultColumnWidth))", display: "\(Int(model.settings.columnWidth))", width: 150)
+               defaultDisplay: "\(Int(AppSettings.defaultColumnWidth))", display: "\(Int(model.settings.columnWidth))", width: 140)
             compactSlider(L("淡化"), value: Binding(
                 get: { model.settings.focusDimLevel },
                 set: { v in setSettings { $0.focusDimLevel = v } }
             ), range: 0...0.8, step: 0.05, defaultValue: AppSettings.defaultFocusDimLevel,
-               defaultDisplay: L("关"), display: model.settings.focusDimLevel <= 0.01 ? L("关") : "\(Int(model.settings.focusDimLevel * 100))%", width: 135)
-            statusToggle("textformat.size", help: L("当前段亮起"), active: model.settings.currentLineHighlight) {
-                setSettings { $0.currentLineHighlight.toggle() }
-            }
-            statusToggle("arrow.up.and.down", help: L("打字机滚动"), active: model.settings.typewriterScrolling) {
-                setSettings { $0.typewriterScrolling.toggle() }
-            }
+               defaultDisplay: L("关"), display: model.settings.focusDimLevel <= 0.01 ? L("关") : "\(Int(model.settings.focusDimLevel * 100))%", width: 125)
+            Divider().frame(height: 22)
+            focusMenu
+            typewriterButton
             statusToggle("circle.lefthalf.filled", help: LF("切换主题：%@", model.settings.theme.displayName), active: false) {
                 model.cycleTheme()
+                restoreEditorResponder()
             }
         }
         .padding(.horizontal, 20)
-        .frame(height: 44)
+        .frame(height: 48)
         .background(RoundedRectangle(cornerRadius: model.isFocusMode ? 12 : 0).fill(
             model.isFocusMode ? model.theme.floatingBackground.opacity(0.96) : model.theme.windowBackground
         ))
@@ -921,10 +1032,85 @@ struct StatusBarView: View {
         .shadow(color: Color.black.opacity(model.isFocusMode && model.theme.isDark ? 0.35 : 0.08), radius: 12, y: 3)
     }
 
+    /// Scrivener 式缩放：百分比读数 + 带刻度线的滑块，双击恢复 100%。
+    private var zoomControl: some View {
+        let display = "\(zoomPercent)%"
+        return HStack(spacing: 7) {
+            Text(display)
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(isZoomDefault ? model.theme.accent : model.theme.text)
+                .frame(width: 48, height: 22)
+                .background(RoundedRectangle(cornerRadius: 5).fill(model.theme.floatingBackground.opacity(0.85)))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(model.theme.hairline, lineWidth: 1))
+            DefaultValueSlider(value: Binding(
+                get: { model.settings.fontSize },
+                set: { v in setSettings { $0.fontSize = v } }
+            ), range: 13...24, step: 1, defaultValue: AppSettings.defaultFontSize,
+               tickColor: NSColor(model.theme.accent),
+               rulerTickCount: 11, rulerMajorEvery: 4,
+               rulerColor: NSColor(model.theme.secondaryText))
+                .frame(width: 116, height: 28)
+        }
+        .qwTooltip(LF("%@：%@ · 默认 %@（双击滑块恢复默认）", L("缩放刻度"), display, "100%"))
+    }
+
+    /// Scrivener 式 Focus 菜单：关闭 / 行焦点 / 句焦点 / 段焦点。
+    private var focusMenu: some View {
+        FocusMenuControl(
+            selection: model.settings.focusHighlight,
+            accent: NSColor(model.theme.accent),
+            secondary: NSColor(model.theme.secondaryText),
+            onSelect: { mode in
+                setSettings { $0.setFocusHighlight(mode) }
+            }
+        )
+        .frame(width: 48, height: 34)
+    }
+
+    /// Scrivener 式 Typewriter 开关：内容超过半屏后，输入时让光标所在行保持在屏幕正中。
+    private var typewriterButton: some View {
+        let active = model.settings.typewriterScrolling
+        return Button {
+            setSettings { $0.typewriterScrolling.toggle() }
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: "arrow.up.and.down")
+                    .font(.system(size: 14))
+                Text(L("打字机"))
+                    .font(.system(size: 9.5))
+            }
+            .frame(width: 54, height: 34)
+            .foregroundColor(active ? model.theme.accent : model.theme.secondaryText)
+            .background(RoundedRectangle(cornerRadius: 7).fill(
+                active ? model.theme.accent.opacity(0.14) : Color.clear
+            ))
+            .background(RefuseFirstResponderGuard())
+        }
+        .buttonStyle(.plain)
+        .qwTooltip(L("打字机滚动"))
+    }
+
     private func setSettings(_ transform: (inout AppSettings) -> Void) {
         var s = model.settings
         transform(&s)
         model.applySettings(s)
+        restoreEditorResponder()
+    }
+
+    /// 底栏的菜单/按钮/滑块被点击后会抢走第一响应者，导致光标消失、无法继续输入。
+    /// 等菜单收起后把响应者还给当前编辑器。
+    private func restoreEditorResponder() {
+        restoreWork?.cancel()
+        let editor = model.activeEditor
+        let work = DispatchWorkItem {
+            editor.makeFirstResponder()
+            // 菜单 / 弹层关闭后 AppKit 可能再次改写响应者，稍后再兜底几次。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { editor.makeFirstResponder() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editor.makeFirstResponder() }
+        }
+        restoreWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
     private func compactSlider(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, defaultValue: Double, defaultDisplay: String, display: String, width: CGFloat) -> some View {
@@ -951,6 +1137,7 @@ struct StatusBarView: View {
                 .foregroundColor(active ? model.theme.accent : model.theme.secondaryText.opacity(0.8))
                 .frame(width: 30, height: 30)
                 .background(RoundedRectangle(cornerRadius: 7).fill(active ? model.theme.accent.opacity(0.14) : Color.clear))
+                .background(RefuseFirstResponderGuard())
         }
         .buttonStyle(.plain)
         .qwTooltip(help)
@@ -1122,14 +1309,8 @@ struct WritingPane: View {
                 EmptyStateHint(title: L("没有打开的资料"), subtitle: L("从左侧「资料」中选择一条，或新建资料。"))
             } else {
                 VStack(spacing: 0) {
-                    if !model.isFocusMode && model.workspace == .writing {
-                        Text(model.currentBreadcrumb)
-                            .font(.system(size: 11.5))
-                            .foregroundColor(model.theme.secondaryText)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 10)
-                            .padding(.bottom, 2)
+                    if !model.isFocusMode {
+                        DocumentHeaderBar(pane: .primary)
                     }
                     if model.activeEditor.isFindBarVisible {
                         FindBarView(editor: model.activeEditor)
@@ -1137,18 +1318,16 @@ struct WritingPane: View {
                             .padding(.top, model.isFocusMode ? 12 : 6)
                             .padding(.bottom, 2)
                     }
-                    ZStack(alignment: .topLeading) {
-                        EditorView(controller: model.activeEditor, settings: model.settings, theme: model.theme, showsPaper: model.isFocusMode)
-                            .id(model.isNoteWorkspace ? "noteEditor" : "writingEditor")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if !model.isFocusMode && model.activeEditor.selectionLength > 0, let anchor = model.activeEditor.selectionAnchor {
-                            GeometryReader { geo in
-                                SelectionActionBar()
-                                    .position(x: min(max(anchor.x, 140), max(140, geo.size.width - 140)),
-                                              y: max(anchor.y - 44, 24))
-                            }
-                            .allowsHitTesting(true)
+                    if model.isSplitView && model.workspace == .writing && !model.isFocusMode {
+                        HStack(spacing: 0) {
+                            primaryEditorArea
+                            Rectangle()
+                                .fill(model.theme.hairline)
+                                .frame(width: 1)
+                            splitEditorPane
                         }
+                    } else {
+                        primaryEditorArea
                     }
                 }
             }
@@ -1190,6 +1369,163 @@ struct WritingPane: View {
                 .allowsHitTesting(model.focusBarVisible)
             }
         }
+    }
+
+    /// 主窗格：正文编辑器 + 选区操作条。
+    private var primaryEditorArea: some View {
+        ZStack(alignment: .topLeading) {
+            EditorView(controller: model.activeEditor, settings: model.settings, theme: model.theme, showsPaper: model.isFocusMode)
+                .id(model.isNoteWorkspace ? "noteEditor" : "writingEditor")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !model.isFocusMode && model.activeEditor.selectionLength > 0, let anchor = model.activeEditor.selectionAnchor {
+                GeometryReader { geo in
+                    SelectionActionBar()
+                        .position(x: min(max(anchor.x, 140), max(140, geo.size.width - 140)),
+                                  y: max(anchor.y - 44, 24))
+                }
+                .allowsHitTesting(true)
+            }
+        }
+    }
+
+    /// 分屏窗格：独立标题栏 + 独立编辑器，显示另一篇小节。
+    private var splitEditorPane: some View {
+        VStack(spacing: 0) {
+            DocumentHeaderBar(pane: .split)
+            EditorView(controller: model.splitEditor, settings: model.settings, theme: model.theme, showsPaper: false)
+                .id("splitEditor")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear { model.reloadSplitEditorIfNeeded() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Scrivener 式正文标题栏：后退 / 前进、可编辑标题、上一 / 下一文档与分屏开关。
+struct DocumentHeaderBar: View {
+    @EnvironmentObject var model: AppModel
+    let pane: DocumentPane
+    @State private var titleDraft: String = ""
+    @State private var loadedKey: String = ""
+    @FocusState private var titleFocused: Bool
+
+    private var documentKey: String { model.documentKey(in: pane) }
+    private var currentTitle: String { model.documentTitle(in: pane) }
+    private var canRename: Bool { model.canRenameDocument(in: pane) }
+    private var isSplitPane: Bool { pane == .split }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if !isSplitPane {
+                headerButton("chevron.left", help: L("后退"), enabled: model.canGoBack) {
+                    model.goBack()
+                }
+                headerButton("chevron.right", help: L("前进"), enabled: model.canGoForward) {
+                    model.goForward()
+                }
+                Spacer().frame(width: 4)
+            }
+            Image(systemName: "doc.text")
+                .font(.system(size: 12))
+                .foregroundColor(model.theme.secondaryText)
+            if canRename {
+                TextField(L("未命名"), text: $titleDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                    .focused($titleFocused)
+                    .onSubmit {
+                        commitTitle()
+                        titleFocused = false
+                        focusActiveEditor()
+                    }
+                    .onChange(of: titleFocused) { _, focused in
+                        if focused {
+                            loadedKey = documentKey
+                        } else {
+                            commitTitle()
+                        }
+                    }
+                    .frame(minWidth: 48, maxWidth: 420, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .qwTooltip(L("修改文档标题"))
+            } else {
+                Text(currentTitle.isEmpty ? L("未命名") : currentTitle)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 8)
+            headerButton("chevron.up", help: L("上一文档"), enabled: model.canStepDocument(in: pane, offset: -1)) {
+                model.stepDocument(in: pane, offset: -1)
+            }
+            headerButton("chevron.down", help: L("下一文档"), enabled: model.canStepDocument(in: pane, offset: 1)) {
+                model.stepDocument(in: pane, offset: 1)
+            }
+            if !model.isNoteWorkspace {
+                let isSplitOn = model.isSplitView && !isSplitPane
+                headerButton(isSplitOn ? "rectangle.split.2x1.fill" : "rectangle.split.2x1",
+                             help: isSplitOn ? L("关闭分屏") : L("打开分屏"),
+                             enabled: isSplitPane || model.isSplitView || model.canOpenSplitView,
+                             active: isSplitOn) {
+                    model.toggleSplitView()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(model.theme.editorBackground)
+        .overlay(alignment: .bottom) { HLine() }
+        .onAppear {
+            titleDraft = currentTitle
+            loadedKey = documentKey
+        }
+        .onChange(of: documentKey) { _, _ in
+            loadedKey = documentKey
+            titleDraft = currentTitle
+            if titleFocused { titleFocused = false }
+        }
+        .onChange(of: currentTitle) { _, newValue in
+            if !titleFocused && titleDraft != newValue { titleDraft = newValue }
+        }
+    }
+
+    private func commitTitle() {
+        guard loadedKey == documentKey else { return }
+        let trimmed = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            titleDraft = currentTitle
+            return
+        }
+        if trimmed != currentTitle {
+            model.renameDocument(in: pane, to: trimmed)
+        }
+        titleDraft = trimmed
+    }
+
+    private func focusActiveEditor() {
+        let editor = pane == .split ? model.splitEditor : model.activeEditor
+        DispatchQueue.main.async { editor.makeFirstResponder() }
+    }
+
+    private func headerButton(_ icon: String, help: String, enabled: Bool, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(!enabled ? model.theme.secondaryText.opacity(0.28)
+                                   : (active ? model.theme.accent : model.theme.secondaryText))
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 6).fill(
+                    active ? model.theme.accent.opacity(0.14) : Color.clear
+                ))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .qwTooltip(help)
+        .accessibilityLabel(help)
     }
 }
 

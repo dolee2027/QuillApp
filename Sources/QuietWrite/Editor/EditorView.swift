@@ -91,7 +91,10 @@ final class EditorContainerView: NSView {
         layoutManager.ensureLayout(for: container)
         let used = layoutManager.usedRect(for: container)
         let needed = used.height + tv.textContainerInset.height * 2
-        let target = max(needed, scrollView.contentSize.height)
+        // 打字机模式给文末留出半屏可滚动空间，否则光标到文末时会贴底，无法始终居中。
+        let visibleHeight = scrollView.contentSize.height
+        let extraBottom = tv.isTypewriterEnabled ? visibleHeight * 0.5 : 0
+        let target = max(needed + extraBottom, visibleHeight)
         if abs(tv.frame.height - target) > 0.5 {
             tv.frame.size.height = target
         }
@@ -144,6 +147,7 @@ struct EditorView: NSViewRepresentable {
         tv.textContainerInset = NSSize(width: 0, height: 56)
         tv.delegate = context.coordinator
         tv.configure(settings: settings, theme: theme)
+        tv.isFocusPresentation = showsPaper
 
         scroll.documentView = tv
         container.scrollView = scroll
@@ -164,6 +168,10 @@ struct EditorView: NSViewRepresentable {
 
     func updateNSView(_ nsView: EditorContainerView, context: Context) {
         nsView.configure(theme: theme, showsPaper: showsPaper, columnWidth: CGFloat(settings.columnWidth))
+        if let tv = nsView.textView, tv.isFocusPresentation != showsPaper {
+            tv.isFocusPresentation = showsPaper
+            tv.needsDisplay = true
+        }
         if context.coordinator.lastSettings != settings || context.coordinator.lastTheme != theme {
             context.coordinator.lastSettings = settings
             context.coordinator.lastTheme = theme

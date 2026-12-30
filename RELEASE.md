@@ -51,8 +51,9 @@ git fetch --tags
 | --- | --- | --- | --- | --- | --- |
 | 0.1.2 | 3 | `v0.1.2` | 2026-12-28 | `Quill-0.1.2-macOS-universal.zip` | 首个公开版本；Universal（x86_64 + arm64）；SHA-256 `fe9973754d9a0c44ed56046368a9b17a030afa07df153c4de4ade166e13131fd`；ad-hoc 签名、未公证 |
 | 0.1.3 | 4 | `v0.1.3` | 2026-12-29 | `Quill-0.1.3-macOS-universal.zip` | 数据存储 v2、增量快照、AI 会话拆分、AI 技能菜单与 ⌘U 快捷键；Universal（x86_64 + arm64）；SHA-256 `704cd15b5e1a0d6ad33d67d49660e5a76700d79b6f07c28964fcc85943c15a75`；ad-hoc 签名、未公证 |
+| 0.1.4 | 5 | `v0.1.4` | 2026-12-30 | `Quill-0.1.4-macOS-universal.zip` | 专注模式缩放刻度尺、焦点模式（行/句/段）、打字机模式、正文标题栏与分屏；打字机组字稳定性修复；README 精简改版；Universal（x86_64 + arm64）；SHA-256 `8f12fecc4bc0143e4c7deb5be54eba1b4a2676d9009482d49f5f8fe999c18578`；ad-hoc 签名、未公证 |
 
-> 当前 `main` 的 `VERSION` 为 `0.1.3`（build 4），已发布 tag `v0.1.3` 与 `Quill-0.1.3-macOS-universal.zip`；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
+> 当前 `main` 的 `VERSION` 为 `0.1.4`（build 5），已发布 tag `v0.1.4` 与 `Quill-0.1.4-macOS-universal.zip`；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
 
 ## 注意事项
 

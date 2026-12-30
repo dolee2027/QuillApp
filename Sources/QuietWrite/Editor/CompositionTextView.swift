@@ -49,6 +49,10 @@ final class CompositionTextView: NSTextView {
     var isCurrentLineHighlightEnabled = true
     /// 当前段之外的淡化强度（0...1）。
     var focusDimLevel: Double = 0
+    /// 焦点模式：只亮起光标所在的行 / 句 / 段，其余文字淡化。
+    var focusHighlight: FocusHighlight = .off
+    /// 是否处于全屏专注模式：焦点淡化只在专注模式下生效，退出后普通视图不淡化。
+    var isFocusPresentation = false
     /// 多卷会话中，每个卷首小节 → 卷标题；用于在卷之间绘制分隔标示。
     var volumeLabels: [String: String] = [:]
     var onEscape: (() -> Bool)?
@@ -66,13 +70,27 @@ final class CompositionTextView: NSTextView {
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok { onFocusChange?() }
+        needsDisplay = true
         return ok
     }
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
         if ok { onFocusChange?() }
+        needsDisplay = true
         return ok
+    }
+
+    override func setSelectedRange(_ charRange: NSRange) {
+        super.setSelectedRange(charRange)
+        if focusHighlight != .off || isCurrentLineHighlightEnabled { needsDisplay = true }
+    }
+
+    override func setSelectedRange(_ charRange: NSRange,
+                                   affinity: NSSelectionAffinity,
+                                   stillSelecting stillSelectingFlag: Bool) {
+        super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if focusHighlight != .off || isCurrentLineHighlightEnabled { needsDisplay = true }
     }
 
     /// 光标所在段落的样式，供工具栏显示当前状态。
@@ -114,6 +132,7 @@ final class CompositionTextView: NSTextView {
         isTypewriterEnabled = settings.typewriterScrolling
         isCurrentLineHighlightEnabled = settings.currentLineHighlight
         focusDimLevel = settings.focusDimLevel
+        focusHighlight = settings.focusHighlight
         insertionPointColor = theme.nsAccent
         selectedTextAttributes = [.backgroundColor: theme.nsSelection]
         linkTextAttributes = [.foregroundColor: theme.nsAccent, .underlineStyle: 0]
@@ -147,6 +166,42 @@ final class CompositionTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         updateColumnInsets()
+    }
+
+    private var isConstrainingTypewriterFrame = false
+
+    /// 打字机模式在文末保留半屏留白。NSTextView 的布局管理器在文本变化（包括输入法组字）时
+    /// 会通过 setConstrainedFrameSize 按自然文本高度收缩 frame，把留白压掉；NSClipView 会在
+    /// 这个瞬间把滚动位置夹回底部，随后留白恢复，于是视口随每次组字上下跳动。
+    /// 这里统一按「文本高度 + 半屏留白」约束 frame 高度，并阻止布局管理器在递归回调中临时缩小 frame。
+    override func setConstrainedFrameSize(_ desiredSize: NSSize) {
+        guard isTypewriterEnabled, let scroll = enclosingScrollView else {
+            super.setConstrainedFrameSize(desiredSize)
+            return
+        }
+        let visible = scroll.contentSize.height
+        guard visible > 0, let lm = layoutManager, let container = textContainer else {
+            super.setConstrainedFrameSize(desiredSize)
+            return
+        }
+        if isConstrainingTypewriterFrame {
+            // ensureLayout 期间布局管理器再次回调：只阻止缩小，不重新布局。
+            var size = desiredSize
+            let floor = max(frame.height, visible)
+            if size.height < floor { size.height = floor }
+            if abs(frame.height - size.height) <= 0.5, abs(frame.width - size.width) <= 0.5 { return }
+            super.setConstrainedFrameSize(size)
+            return
+        }
+        isConstrainingTypewriterFrame = true
+        defer { isConstrainingTypewriterFrame = false }
+        lm.ensureLayout(for: container)
+        let needed = lm.usedRect(for: container).height + textContainerInset.height * 2
+        let target = max(needed + visible * 0.5, visible)
+        var size = desiredSize
+        size.height = target
+        if abs(frame.height - target) <= 0.5, abs(frame.width - size.width) <= 0.5 { return }
+        super.setConstrainedFrameSize(size)
     }
 
     // MARK: - Formatting
@@ -976,50 +1031,166 @@ final class CompositionTextView: NSTextView {
     // MARK: - Typewriter scrolling
 
     func scrollCaretToTypewriter() {
-        guard isTypewriterEnabled, let scroll = enclosingScrollView, let window, window.isVisible else { return }
-        let range = selectedRange()
-        let screenRect = firstRect(forCharacterRange: NSRange(location: range.location, length: 0), actualRange: nil)
-        let windowRect = window.convertFromScreen(screenRect)
-        let viewRect = convert(windowRect, from: nil)
+        guard isTypewriterEnabled, let scroll = enclosingScrollView,
+              let layoutManager, let container = textContainer, let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        let len = ns.length
+        let loc = min(max(0, selectedRange().location), len)
+        let lineRect: NSRect
+        let extra = layoutManager.extraLineFragmentRect
+        if (len == 0 || (loc >= len && ns.character(at: len - 1) == 10)) && extra.height > 0 {
+            lineRect = extra
+        } else {
+            // 直接取光标所在视觉行的行片段，避免 firstRect 在文末尚未排版时给出过期位置。
+            let probe = min(loc, max(0, len - 1))
+            let glyph = layoutManager.glyphIndexForCharacter(at: probe)
+            lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        }
+        let caretMidY = lineRect.midY + textContainerOrigin.y
         let clip = scroll.contentView
         let visibleHeight = clip.bounds.height
         guard visibleHeight > 0 else { return }
-        let targetY = viewRect.minY - visibleHeight * 0.33
-        let maxY = max(0, frame.height - visibleHeight)
-        let clamped = min(max(targetY, 0), maxY)
+        let clamped = Self.typewriterTargetY(caretMidY: caretMidY,
+                                             visibleHeight: visibleHeight,
+                                             documentHeight: frame.height)
         if abs(clip.bounds.origin.y - clamped) > 0.5 {
             clip.scroll(to: NSPoint(x: 0, y: clamped))
             scroll.reflectScrolledClipView(clip)
         }
     }
 
+    /// 打字机滚动的目标滚动位置：内容不足半屏时不滚动；光标越过屏幕中线后，让光标行保持在视口正中。
+    static func typewriterTargetY(caretMidY: CGFloat, visibleHeight: CGFloat, documentHeight: CGFloat) -> CGFloat {
+        guard visibleHeight > 0 else { return 0 }
+        let desired = caretMidY - visibleHeight * 0.5
+        let maxY = max(0, documentHeight - visibleHeight)
+        return min(max(desired, 0), maxY)
+    }
+
     // MARK: - Background drawing
 
-    /// Scrivener 式「淡化背景」：把当前段落之外的可见文字覆上一层纸色，只亮起正在写的段落。
+    /// Scrivener 式「焦点」：只亮起光标所在的行 / 句 / 段，其余可见文字覆上一层纸色。
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         drawListMarkers(in: dirtyRect)
-        guard focusDimLevel > 0, isEditorActive,
+        guard isFocusPresentation, focusHighlight != .off, focusDimLevel > 0,
               let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
         let ns = storage.string as NSString
         let caret = min(max(0, selectedRange().location), ns.length - 1)
+        let caretGlyph = layoutManager.glyphIndexForCharacter(at: caret)
         let caretPara = ns.paragraphRange(for: NSRange(location: caret, length: 0))
+        let brightRange: NSRange?
+        switch focusHighlight {
+        case .off:
+            return
+        case .line:
+            brightRange = nil
+        case .sentence:
+            brightRange = Self.sentenceRange(containing: caret, in: caretPara, string: ns)
+        case .paragraph:
+            brightRange = caretPara
+        }
         let origin = textContainerOrigin
         let containerRect = dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y)
         let glyphRange = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
         guard glyphRange.length > 0 else { return }
+        let mode = focusHighlight
         let path = NSBezierPath()
         path.append(NSBezierPath(rect: dirtyRect))
         layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, glyphs, _ in
-            let charIndex = layoutManager.characterIndexForGlyph(at: glyphs.location)
-            if caretPara.contains(charIndex) {
-                let r = lineRect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -18, dy: 0)
-                path.append(NSBezierPath(rect: r))
+            let fragChars = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            let isBright = Self.isLineBright(mode: mode, caretGlyph: caretGlyph,
+                                             glyphs: glyphs, fragChars: fragChars,
+                                             brightRange: brightRange)
+            if isBright {
+                let r = lineRect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -18, dy: 0).intersection(dirtyRect)
+                if !r.isNull, r.width > 0, r.height > 0 {
+                    path.append(NSBezierPath(rect: r))
+                }
             }
         }
         path.windingRule = .evenOdd
-        qwTheme.nsEditorBackground.withAlphaComponent(CGFloat(focusDimLevel) * 0.72).setFill()
+        // Scrivener 式强对比：非焦点文字几乎融进纸色，只留很弱的轮廓。
+        let dimAlpha = min(0.9, CGFloat(focusDimLevel) * 1.4)
+        qwTheme.nsEditorBackground.withAlphaComponent(dimAlpha).setFill()
         path.fill()
+    }
+
+    /// 判断一个视觉行片段是否亮起。句/段焦点按字符范围求交，避免句号后的新句子从行中间开始时整行失焦。
+    static func isLineBright(mode: FocusHighlight,
+                             caretGlyph: Int,
+                             glyphs: NSRange,
+                             fragChars: NSRange,
+                             brightRange: NSRange?) -> Bool {
+        switch mode {
+        case .line:
+            return glyphs.location <= caretGlyph && caretGlyph <= glyphs.location + glyphs.length
+        case .sentence, .paragraph:
+            guard let brightRange else { return false }
+            return brightRange.intersection(fragChars)?.length ?? 0 > 0
+        case .off:
+            return false
+        }
+    }
+
+    /// 英文常见缩写，避免把 `Dr. Smith` 误判成两句。
+    private static let sentenceAbbreviations: Set<String> = [
+        "dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "vs", "etc", "eg", "ie", "fig", "no"
+    ]
+
+    /// 计算光标所在句子的 UTF-16 范围（按中英文句末标点切分，用于「句焦点」）。
+    static func sentenceRange(containing location: Int, in paragraph: NSRange, string: NSString) -> NSRange {
+        guard paragraph.length > 0,
+              paragraph.location >= 0,
+              paragraph.location + paragraph.length <= string.length else { return paragraph }
+        let local = min(max(0, location - paragraph.location), paragraph.length - 1)
+        let text = string.substring(with: paragraph) as NSString
+        var bounds: [(Int, Int)] = []
+        var start = 0
+        var i = 0
+        while i < text.length {
+            let ch = text.character(at: i)
+            var isEnd = (ch == 0x3002 || ch == 0xFF01 || ch == 0xFF1F || ch == 0xFF1B
+                         || ch == 0x21 || ch == 0x3F || ch == 0x3B) // 。！？；!?;
+            if !isEnd && ch == 0x2E { // 英文句点：后面是空白、右引号或结尾才算断句；缩写除外
+                let atEnd = i + 1 == text.length
+                let next: UniChar = atEnd ? 0x20 : text.character(at: i + 1)
+                let isSpace = next == 0x20 || next == 0x3000 || next == 0x0A
+                var abbreviation = false
+                if isSpace && !atEnd {
+                    var w = i - 1
+                    while w >= start {
+                        let c = text.character(at: w)
+                        if (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) { w -= 1 } else { break }
+                    }
+                    let word = (text.substring(with: NSRange(location: w + 1, length: i - w - 1)) as NSString).lowercased
+                    abbreviation = Self.sentenceAbbreviations.contains(word)
+                }
+                isEnd = !abbreviation && (atEnd || isSpace
+                         || next == 0x22 || next == 0x27 || next == 0x300D || next == 0x300F
+                         || next == 0x201D || next == 0x2019)
+            }
+            if isEnd {
+                var end = i + 1
+                while end < text.length {
+                    let c = text.character(at: end)
+                    let closing = (c == 0x22 || c == 0x27 || c == 0x300D || c == 0x300F
+                                   || c == 0x201D || c == 0x2019 || c == 0x20 || c == 0x3000)
+                    if !closing { break }
+                    end += 1
+                }
+                bounds.append((start, end))
+                start = end
+                i = end
+            } else {
+                i += 1
+            }
+        }
+        if start < text.length { bounds.append((start, text.length)) }
+        if let hit = bounds.first(where: { local >= $0.0 && local < $0.1 }) {
+            return NSRange(location: paragraph.location + hit.0, length: hit.1 - hit.0)
+        }
+        return paragraph
     }
 
     override func drawBackground(in rect: NSRect) {

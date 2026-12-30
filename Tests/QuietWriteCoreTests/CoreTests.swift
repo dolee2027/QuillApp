@@ -223,6 +223,43 @@ struct CoreModelTests {
         let legacy = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
         #expect(legacy.customSkills.isEmpty)
     }
+
+    @Test func focusHighlightSettingsRoundTripAndLegacyDimMigration() throws {
+        let defaults = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(defaults.focusHighlight == .off)
+        #expect(defaults.focusDimLevel == 0)
+
+        // 旧设置只有淡化值：等价迁移为「段焦点」，保持原有淡化行为。
+        let legacyDim = try JSONDecoder().decode(AppSettings.self, from: Data("{\"focusDimLevel\":0.3}".utf8))
+        #expect(legacyDim.focusHighlight == .paragraph)
+        #expect(legacyDim.focusDimLevel == 0.3)
+
+        // 开启焦点但淡化值为 0 时自动补默认淡化，保证焦点效果立即可见。
+        var settings = AppSettings()
+        settings.setFocusHighlight(.sentence)
+        #expect(settings.focusHighlight == .sentence)
+        #expect(settings.focusDimLevel == AppSettings.defaultFocusDimWhenHighlighting)
+
+        for mode in FocusHighlight.allCases {
+            var s = AppSettings()
+            s.setFocusHighlight(mode)
+            let roundTrip = try JSONDecoder().decode(AppSettings.self, from: try JSONEncoder().encode(s))
+            #expect(roundTrip.focusHighlight == mode)
+            #expect(roundTrip.focusDimLevel == s.focusDimLevel)
+            #expect(!mode.title.isEmpty)
+            #expect(!mode.shortTitle.isEmpty)
+            #expect(!mode.symbolName.isEmpty)
+        }
+
+        #expect(EnglishStrings.table["关闭焦点"] == "Focus Off")
+        #expect(EnglishStrings.table["行焦点"] == "Focus Line")
+        #expect(EnglishStrings.table["句焦点"] == "Focus Sentence")
+        #expect(EnglishStrings.table["段焦点"] == "Focus Paragraph")
+        #expect(EnglishStrings.table["焦点"] == "Focus")
+        #expect(EnglishStrings.table["打字机"] == "Typewriter")
+        #expect(EnglishStrings.table["缩放刻度"] == "Zoom Ruler")
+        #expect(EnglishStrings.table["显示缩放刻度与焦点、打字机模式。"] != nil)
+    }
 }
 
 @Suite("Storage")

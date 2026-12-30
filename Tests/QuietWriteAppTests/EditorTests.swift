@@ -1118,3 +1118,261 @@ struct PaneLayoutTests {
         #expect(tv.textContainerInset.width + container.size.width <= 420 + 0.5)
     }
 }
+
+@MainActor
+@Suite("Focus mode")
+struct FocusModeTests {
+    @Test func sentenceRangeSplitsChineseAndEnglishSentences() {
+        let zh = "第一句。第二句！第三句？" as NSString
+        let para = NSRange(location: 0, length: zh.length)
+        let first = CompositionTextView.sentenceRange(containing: 2, in: para, string: zh)
+        #expect(first == NSRange(location: 0, length: 4))
+        let second = CompositionTextView.sentenceRange(containing: 6, in: para, string: zh)
+        #expect(second == NSRange(location: 4, length: 4))
+        let third = CompositionTextView.sentenceRange(containing: 10, in: para, string: zh)
+        #expect(third == NSRange(location: 8, length: 4))
+        // 光标紧跟句号（新句子起点）时，应落在新句子上。
+        let afterPeriod = CompositionTextView.sentenceRange(containing: 4, in: para, string: zh)
+        #expect(afterPeriod == NSRange(location: 4, length: 4))
+
+        let en = "Hello world. Dr. Smith said \"Hi!\" Done." as NSString
+        let enPara = NSRange(location: 0, length: en.length)
+        let firstEn = CompositionTextView.sentenceRange(containing: 2, in: enPara, string: en)
+        #expect(firstEn == NSRange(location: 0, length: 13))
+        let middle = CompositionTextView.sentenceRange(containing: 15, in: enPara, string: en)
+        #expect(middle.length > 13)
+        #expect(en.substring(with: middle).contains("Dr. Smith"))
+    }
+
+    @Test func configurePropagatesFocusHighlightAndTypewriter() {
+        _ = NSApplication.shared
+        let container = NSTextContainer(size: NSSize(width: 680, height: CGFloat.greatestFiniteMagnitude))
+        let layout = NSLayoutManager()
+        let storage = NSTextStorage()
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 680, height: 100), textContainer: container)
+        var settings = AppSettings()
+        settings.setFocusHighlight(.line)
+        settings.typewriterScrolling = false
+        tv.configure(settings: settings, theme: AppTheme.paper)
+        #expect(tv.focusHighlight == .line)
+        // 焦点淡化只在全屏专注模式下生效。
+        #expect(tv.isFocusPresentation == false)
+        #expect(tv.focusDimLevel == AppSettings.defaultFocusDimWhenHighlighting)
+        #expect(tv.isTypewriterEnabled == false)
+
+        settings.setFocusHighlight(.off)
+        settings.typewriterScrolling = true
+        tv.configure(settings: settings, theme: AppTheme.paper)
+        #expect(tv.focusHighlight == .off)
+        #expect(tv.isTypewriterEnabled == true)
+    }
+
+    @Test func sentenceFocusBrightensLineContainingNewSentenceAfterPeriod() {
+        // 同一视觉行前半是旧句子、后半是句号后的新句子；行片段的字符范围从旧句子开始。
+        let fragChars = NSRange(location: 0, length: 20)
+        let newSentence = NSRange(location: 8, length: 12)
+        #expect(CompositionTextView.isLineBright(mode: .sentence,
+                                                 caretGlyph: 8,
+                                                 glyphs: NSRange(location: 0, length: 20),
+                                                 fragChars: fragChars,
+                                                 brightRange: newSentence))
+        #expect(!CompositionTextView.isLineBright(mode: .sentence,
+                                                  caretGlyph: 8,
+                                                  glyphs: NSRange(location: 0, length: 20),
+                                                  fragChars: NSRange(location: 0, length: 7),
+                                                  brightRange: newSentence))
+        #expect(CompositionTextView.isLineBright(mode: .paragraph,
+                                                 caretGlyph: 8,
+                                                 glyphs: NSRange(location: 0, length: 20),
+                                                 fragChars: fragChars,
+                                                 brightRange: NSRange(location: 12, length: 5)))
+        #expect(!CompositionTextView.isLineBright(mode: .off,
+                                                  caretGlyph: 8,
+                                                  glyphs: NSRange(location: 0, length: 20),
+                                                  fragChars: fragChars,
+                                                  brightRange: newSentence))
+    }
+
+    @Test func typewriterScrollCentersCaretOnlyAfterCrossingMidScreen() {
+        // 内容不足半屏：光标在上半屏时不滚动。
+        #expect(CompositionTextView.typewriterTargetY(caretMidY: 120, visibleHeight: 600, documentHeight: 600) == 0)
+        #expect(CompositionTextView.typewriterTargetY(caretMidY: 299, visibleHeight: 600, documentHeight: 600) == 0)
+        // 超过半屏后，目标滚动位置让光标行落在视口正中。
+        #expect(CompositionTextView.typewriterTargetY(caretMidY: 400, visibleHeight: 600, documentHeight: 2000) == 100)
+        // 文末有半屏留白时，最后一行也能居中而不是被夹到底部。
+        #expect(CompositionTextView.typewriterTargetY(caretMidY: 1500, visibleHeight: 600, documentHeight: 1900) == 1200)
+        // 没有留白空间时会被文档高度夹住，光标停在视口底部（说明留白的必要性）。
+        #expect(CompositionTextView.typewriterTargetY(caretMidY: 1500, visibleHeight: 600, documentHeight: 1500) == 900)
+    }
+
+    @Test func typewriterViewportStaysStillDuringMarkedTextComposition() {
+        // 模拟输入法组字：NSTextView 在组字期间会按自然文本高度回调 setConstrainedFrameSize，
+        // 若把文末留白压掉，NSClipView 会立刻夹回滚动位置，导致候选框随每次组字上下跳动。
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let container = EditorContainerView(frame: frame)
+        let scroll = NSScrollView(frame: frame)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .noBorder
+
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let textContainer = NSTextContainer(size: NSSize(width: 680, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.widthTracksTextView = false
+        textContainer.heightTracksTextView = false
+        textContainer.lineFragmentPadding = 0
+        layout.addTextContainer(textContainer)
+
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 800, height: 100), textContainer: textContainer)
+        tv.minSize = .zero
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.drawsBackground = false
+        tv.isRichText = true
+        tv.allowsUndo = true
+        tv.textContainerInset = NSSize(width: 0, height: 56)
+
+        var settings = AppSettings()
+        settings.typewriterScrolling = true
+        tv.configure(settings: settings, theme: AppTheme.paper)
+
+        scroll.documentView = tv
+        container.scrollView = scroll
+        container.textView = tv
+        container.addSubview(scroll)
+
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+
+        let controller = EditorController()
+        let coordinator = EditorView.Coordinator(controller: controller)
+        coordinator.lastSettings = settings
+        coordinator.lastTheme = AppTheme.paper
+        tv.delegate = coordinator
+        controller.attach(textView: tv, container: container)
+
+        let paras = (0..<40).map { Paragraph(style: .body, text: "第\($0)段文字内容，用来测试打字机滚动效果是否稳定。") }
+        let merged = Scrivenings.merge([("s1", RichDoc(paragraphs: paras))])
+        controller.present(merged: merged, sectionIDs: ["s1"], settings: settings, theme: AppTheme.paper)
+
+        let length = (tv.string as NSString).length
+        tv.setSelectedRange(NSRange(location: length, length: 0))
+        container.relayoutTextHeight()
+        tv.scrollCaretToTypewriter()
+        let clip = scroll.contentView
+        let origin = clip.bounds.origin.y
+        let docHeight = tv.frame.height
+        #expect(origin > 0)
+        // 光标行位于视口正中。
+        let caretLine = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: length - 1), effectiveRange: nil)
+        #expect(abs(caretLine.midY + tv.textContainerOrigin.y - origin - scroll.contentSize.height * 0.5) < 1)
+
+        for pinyin in ["n", "ni", "nih", "niha", "nihao"] {
+            tv.setMarkedText(pinyin, selectedRange: NSRange(location: (pinyin as NSString).length, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(abs(clip.bounds.origin.y - origin) < 0.5)
+            #expect(abs(tv.frame.height - docHeight) < 0.5)
+        }
+        tv.insertText("你好", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(abs(clip.bounds.origin.y - origin) < 0.5)
+        #expect(abs(tv.frame.height - docHeight) < 0.5)
+    }
+}
+
+@MainActor
+@Suite("Document header and split", .serialized)
+struct DocumentHeaderTests {
+    private struct Host {
+        let model: AppModel
+        let root: URL
+        let previous: String?
+
+        func cleanup() {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: LibraryLayout.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LibraryLayout.defaultsKey)
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    private func makeHost() -> Host {
+        KeychainStore.enableInMemoryStoreForTesting()
+        _ = NSApplication.shared
+        let previous = UserDefaults.standard.string(forKey: LibraryLayout.defaultsKey)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quill-header-test-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        LibraryLayout.setResolvedRoot(root)
+        return Host(model: AppModel(), root: root, previous: previous)
+    }
+
+    @Test func renameNavigateHistoryAndSplitView() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        _ = model.createWork(name: "标题栏测试")
+
+        model.addSection()
+        let firstID = try #require(model.selectedNodeID)
+        model.renameDocument(in: .primary, to: "第一节")
+        #expect(model.documentTitle(in: .primary) == "第一节")
+
+        model.addSection()
+        let secondID = try #require(model.selectedNodeID)
+        model.renameDocument(in: .primary, to: "第二节")
+        #expect(model.documentTitle(in: .primary) == "第二节")
+        #expect(model.node(id: firstID)?.title == "第一节")
+
+        // 相邻文档切换（上一 / 下一）与后退 / 前进历史。
+        model.selectSection(firstID)
+        #expect(model.canStepDocument(in: .primary, offset: 1))
+        model.stepDocument(in: .primary, offset: 1)
+        #expect(model.selectedNodeID == secondID)
+        #expect(model.canGoBack)
+        model.goBack()
+        #expect(model.selectedNodeID == firstID)
+        #expect(model.canGoForward)
+        model.goForward()
+        #expect(model.selectedNodeID == secondID)
+
+        // 分屏：打开后右栏显示另一篇小节，可独立改名，且不会与主窗格重复。
+        model.selectSection(firstID)
+        #expect(model.canOpenSplitView)
+        model.toggleSplitView()
+        #expect(model.isSplitView)
+        #expect(model.splitSectionID == secondID)
+        #expect(model.documentTitle(in: .split) == "第二节")
+        model.renameDocument(in: .split, to: "第二节改名")
+        #expect(model.node(id: secondID)?.title == "第二节改名")
+        #expect(model.documentTitle(in: .primary) == "第一节")
+
+        // 主窗格切到分屏正在显示的小节时，分屏自动换一篇，避免两边互相覆盖保存。
+        model.selectSection(secondID)
+        #expect(model.splitSectionID != secondID)
+        #expect(model.splitSectionID != nil)
+
+        model.toggleSplitView()
+        #expect(!model.isSplitView)
+        #expect(model.splitSectionID == nil)
+    }
+
+    @Test func focusDimmingOnlyAppliesInFocusPresentation() {
+        _ = NSApplication.shared
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
+        var settings = AppSettings()
+        settings.setFocusHighlight(.paragraph)
+        tv.configure(settings: settings, theme: AppTheme.paper)
+        #expect(tv.focusHighlight == .paragraph)
+        #expect(tv.isFocusPresentation == false)
+        tv.isFocusPresentation = true
+        #expect(tv.isFocusPresentation)
+    }
+}

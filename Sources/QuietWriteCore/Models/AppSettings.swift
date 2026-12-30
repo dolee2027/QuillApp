@@ -193,6 +193,41 @@ public enum AIInteractionMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Scrivener 式「焦点」强度：关闭 / 行焦点 / 句焦点 / 段焦点。
+public enum FocusHighlight: String, Codable, CaseIterable, Sendable {
+    case off
+    case line
+    case sentence
+    case paragraph
+
+    public var title: String {
+        switch self {
+        case .off: return L("关闭焦点")
+        case .line: return L("行焦点")
+        case .sentence: return L("句焦点")
+        case .paragraph: return L("段焦点")
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .off: return L("焦点关")
+        case .line: return L("行焦点")
+        case .sentence: return L("句焦点")
+        case .paragraph: return L("段焦点")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .off: return "eye.slash"
+        case .line: return "text.insert"
+        case .sentence: return "text.quote"
+        case .paragraph: return "paragraph"
+        }
+    }
+}
+
 public enum EmbeddingProviderKind: String, Codable, CaseIterable, Sendable {
     case ollama
     case openAICompatible = "openai"
@@ -245,6 +280,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static let defaultFontSize: Double = 17
     public static let defaultColumnWidth: Double = 680
     public static let defaultFocusDimLevel: Double = 0
+    /// 从「关闭焦点」切换到行 / 句 / 段焦点时的默认淡化强度，保证焦点立即可见。
+    public static let defaultFocusDimWhenHighlighting: Double = 0.6
     public var theme: ThemeName = .paper
     public var language: AppLanguage = .zh
     public var fontName: String = "Songti SC"
@@ -258,6 +295,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var showStatusBar: Bool = true
     /// 当前段之外的淡化程度（0 = 不淡化，1 = 最强），模仿 Scrivener 的背景淡化。
     public var focusDimLevel: Double = AppSettings.defaultFocusDimLevel
+    /// 焦点模式：只亮起光标所在的行 / 句 / 段，其余文字淡化。
+    public var focusHighlight: FocusHighlight = .off
     public var cooperativeMode: Bool = true
     public var enableRetrieval: Bool = true
     public var includeSectionInContext: Bool = false
@@ -285,6 +324,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// 切换焦点模式；开启行 / 句 / 段焦点且当前淡化值为 0 时自动补上默认淡化，避免看不出效果。
+    public mutating func setFocusHighlight(_ mode: FocusHighlight) {
+        focusHighlight = mode
+        if mode != .off && focusDimLevel <= 0.01 {
+            focusDimLevel = Self.defaultFocusDimWhenHighlighting
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         theme = try c.decodeIfPresent(ThemeName.self, forKey: .theme) ?? .paper
@@ -298,7 +345,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         currentLineHighlight = try c.decodeIfPresent(Bool.self, forKey: .currentLineHighlight) ?? true
         autoHideTopBars = try c.decodeIfPresent(Bool.self, forKey: .autoHideTopBars) ?? true
         showStatusBar = try c.decodeIfPresent(Bool.self, forKey: .showStatusBar) ?? true
-        focusDimLevel = try c.decodeIfPresent(Double.self, forKey: .focusDimLevel) ?? Self.defaultFocusDimLevel
+        let savedDim = try c.decodeIfPresent(Double.self, forKey: .focusDimLevel) ?? Self.defaultFocusDimLevel
+        focusDimLevel = savedDim
+        // 旧设置只有淡化值、没有焦点模式：等价迁移为「段焦点」，保留原有淡化行为。
+        focusHighlight = try c.decodeIfPresent(FocusHighlight.self, forKey: .focusHighlight)
+            ?? (savedDim > 0.01 ? .paragraph : .off)
         cooperativeMode = try c.decodeIfPresent(Bool.self, forKey: .cooperativeMode) ?? true
         enableRetrieval = try c.decodeIfPresent(Bool.self, forKey: .enableRetrieval) ?? true
         includeSectionInContext = try c.decodeIfPresent(Bool.self, forKey: .includeSectionInContext) ?? false
