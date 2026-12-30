@@ -151,13 +151,50 @@ public enum ListMarker {
     }
 }
 
-public struct CitationRef: Codable, Equatable, Hashable, Sendable {    public var noteID: String
-    public var label: String
+/// 引用在资料里的定位提示：只帮助作者回到原文，不承担身份。身份由 `excerpt` 与 `excerptHash` 决定。
+public struct CitationLocator: Codable, Equatable, Hashable, Sendable {
+    public var paragraphID: String?
+    /// 相对资料正文纯文本（段落以换行连接）的 UTF-16 偏移。
+    public var charStart: Int?
+    public var charEnd: Int?
+    public var page: String?
 
-    public init(noteID: String, label: String) {
+    public init(paragraphID: String? = nil, charStart: Int? = nil, charEnd: Int? = nil, page: String? = nil) {
+        self.paragraphID = paragraphID
+        self.charStart = charStart
+        self.charEnd = charEnd
+        self.page = page
+    }
+}
+
+/// 正文对资料的一次采用关系。
+///
+/// 旧数据只有 `noteID` 与 `label`（整条资料级引用）；新数据额外保存采用时的短摘录与内容哈希，
+/// 用于在资料移动、改名、编辑或重建索引后仍能核对来源是否仍是同一处原文。
+public struct CitationRef: Codable, Equatable, Hashable, Sendable {
+    public var noteID: String
+    public var label: String
+    public var excerpt: String?
+    public var excerptHash: String?
+    public var locator: CitationLocator?
+    /// 待补出处占位：此时 `noteID` 为空，正文可见，等待作者日后补全。
+    public var pending: Bool?
+
+    public init(noteID: String,
+                label: String,
+                excerpt: String? = nil,
+                excerptHash: String? = nil,
+                locator: CitationLocator? = nil,
+                pending: Bool? = nil) {
         self.noteID = noteID
         self.label = label
+        self.excerpt = excerpt
+        self.excerptHash = excerptHash
+        self.locator = locator
+        self.pending = pending
     }
+
+    public var isPending: Bool { pending == true }
 }
 
 public enum ParagraphAlignment: String, Codable, CaseIterable, Sendable {

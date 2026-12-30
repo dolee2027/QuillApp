@@ -38,6 +38,9 @@ public struct ChunkRecord: Equatable, Sendable {
     public var embedding: [Float]?
     public var embedModel: String?
     public var dim: Int?
+    public var paraID: String = ""
+    public var charStart: Int = 0
+    public var charEnd: Int = 0
 }
 
 public final class NotesIndex {
@@ -56,8 +59,12 @@ public final class NotesIndex {
         try execute("PRAGMA journal_mode=WAL;")
         try execute("PRAGMA synchronous=NORMAL;")
         try execute("PRAGMA busy_timeout=5000;")
+        try execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        let needsRebuild = !chunksTableHasLocator()
+        if needsRebuild {
+            try execute("DROP TABLE IF EXISTS chunks_fts; DROP TABLE IF EXISTS chunks;")
+        }
         try execute("""
-        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS chunks(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             note_id TEXT NOT NULL,
@@ -69,11 +76,33 @@ public final class NotesIndex {
             content_hash TEXT NOT NULL,
             embedding BLOB,
             embed_model TEXT,
-            dim INTEGER
+            dim INTEGER,
+            para_id TEXT NOT NULL DEFAULT '',
+            char_start INTEGER NOT NULL DEFAULT 0,
+            char_end INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_chunks_note ON chunks(note_id);
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(tokens, tokenize='unicode61');
         """)
+        let currentSchema = try meta("index_schema")
+        if needsRebuild || currentSchema != String(Self.schemaVersion) {
+            try execute("DELETE FROM chunks; DELETE FROM chunks_fts;")
+            try setMeta(String(Self.schemaVersion), forKey: "index_schema")
+        }
+    }
+
+    private static let schemaVersion = 2
+
+    private func chunksTableHasLocator() -> Bool {
+        guard let db else { return false }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(chunks);", -1, &stmt, nil) == SQLITE_OK, let stmt else { return false }
+        var found = false
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if columnText(stmt, 1) == "para_id" { found = true }
+        }
+        return found
     }
 
     deinit {
@@ -163,7 +192,7 @@ public final class NotesIndex {
     // MARK: - Writes
 
     public func clearAll() throws {
-        try execute("DELETE FROM chunks; DELETE FROM chunks_fts; DELETE FROM meta;")
+        try execute("DELETE FROM chunks; DELETE FROM chunks_fts; DELETE FROM meta WHERE key != 'index_schema';")
     }
 
     public func deleteNote(_ noteID: String) throws {
@@ -203,12 +232,15 @@ public final class NotesIndex {
                             text: String,
                             contentHash: String,
                             embedding: [Float]?,
-                            embedModel: String? = nil) throws -> Int64 {
+                            embedModel: String? = nil,
+                            paragraphID: String = "",
+                            charStart: Int = 0,
+                            charEnd: Int = 0) throws -> Int64 {
         try execute("BEGIN IMMEDIATE;")
         do {
             let sql = """
-            INSERT INTO chunks(note_id, chunk_index, book, author, page, text, content_hash, embedding, embed_model, dim)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT INTO chunks(note_id, chunk_index, book, author, page, text, content_hash, embedding, embed_model, dim, para_id, char_start, char_end)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
             let stmt = try prepare(sql)
             defer { sqlite3_finalize(stmt) }
@@ -226,6 +258,9 @@ public final class NotesIndex {
             } else {
                 sqlite3_bind_null(stmt, 10)
             }
+            bindText(stmt, 11, paragraphID)
+            sqlite3_bind_int64(stmt, 12, Int64(charStart))
+            sqlite3_bind_int64(stmt, 13, Int64(charEnd))
             guard sqlite3_step(stmt) == SQLITE_DONE else { throw IndexError(lastError()) }
             let rowID = sqlite3_last_insert_rowid(db)
 
@@ -257,7 +292,7 @@ public final class NotesIndex {
 
     public func allChunks() throws -> [ChunkRecord] {
         let sql = """
-        SELECT id, note_id, chunk_index, book, author, page, text, content_hash, embedding, embed_model, dim
+        SELECT id, note_id, chunk_index, book, author, page, text, content_hash, embedding, embed_model, dim, para_id, char_start, char_end
         FROM chunks ORDER BY id;
         """
         let stmt = try prepare(sql)
@@ -279,7 +314,10 @@ public final class NotesIndex {
                                        contentHash: columnText(stmt, 7),
                                        embedding: embedding,
                                        embedModel: model,
-                                       dim: dim))
+                                       dim: dim,
+                                       paraID: columnText(stmt, 11),
+                                       charStart: Int(sqlite3_column_int64(stmt, 12)),
+                                       charEnd: Int(sqlite3_column_int64(stmt, 13))))
         }
         return records
     }
@@ -302,7 +340,7 @@ public final class NotesIndex {
         let sorted = ids.sorted()
         let placeholders = Array(repeating: "?", count: sorted.count).joined(separator: ",")
         let sql = """
-        SELECT id, note_id, chunk_index, book, author, page, text, content_hash, embedding, embed_model, dim
+        SELECT id, note_id, chunk_index, book, author, page, text, content_hash, embedding, embed_model, dim, para_id, char_start, char_end
         FROM chunks WHERE id IN (\(placeholders)) ORDER BY id;
         """
         let stmt = try prepare(sql)
@@ -325,7 +363,10 @@ public final class NotesIndex {
                                        contentHash: columnText(stmt, 7),
                                        embedding: embedding,
                                        embedModel: model,
-                                       dim: dim))
+                                       dim: dim,
+                                       paraID: columnText(stmt, 11),
+                                       charStart: Int(sqlite3_column_int64(stmt, 12)),
+                                       charEnd: Int(sqlite3_column_int64(stmt, 13))))
         }
         return records
     }

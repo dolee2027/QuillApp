@@ -27,11 +27,14 @@ public final class ProjectStore {
     private let docStore: DocumentStore<RichDoc>
     private let snapshotStore: SnapshotStore
     private let trashStore: NodeTrashStore
+    private let supportStore: SupportStore
 
     public var infoURL: URL { projectDir.appendingPathComponent("project.json") }
     public var outlineURL: URL { paths.outlineURL }
     public var sectionsDir: URL { paths.sectionsDir }
     public var snapshotsDir: URL { paths.snapshotsDir }
+    /// 写作支撑真源（候选片段与写作约定）。
+    public var supportURL: URL { supportStore.fileURL }
     /// 正文里插入的图片文件（文档只记录 assets/ 下的文件名）。
     public var assetsDir: URL { paths.assetsDir }
 
@@ -49,6 +52,7 @@ public final class ProjectStore {
                                            infoURL: projectDir.appendingPathComponent("project.json"),
                                            infoFileName: "project.json")
         self.trashStore = NodeTrashStore(paths: paths)
+        self.supportStore = SupportStore(workDir: projectDir)
     }
 
     private init(layout: LibraryLayout, projectID: String, projectDir: URL) {
@@ -62,6 +66,7 @@ public final class ProjectStore {
                                            infoURL: projectDir.appendingPathComponent("project.json"),
                                            infoFileName: "project.json")
         self.trashStore = NodeTrashStore(paths: paths)
+        self.supportStore = SupportStore(workDir: projectDir)
     }
 
     public func resetLoadIssues() {
@@ -146,6 +151,17 @@ public final class ProjectStore {
 
     public func deleteDoc(sectionID: String) {
         docStore.delete(id: sectionID)
+    }
+
+    /// 读取写作支撑（候选片段、写作约定）；文件损坏时先备份再返回空数据。
+    public func loadSupport() -> WritingSupportFile {
+        let result = supportStore.load()
+        if let issue = result.issue { issuesLog.append(issue) }
+        return result.file
+    }
+
+    public func saveSupport(_ file: WritingSupportFile) throws {
+        try supportStore.save(file)
     }
 
     public func loadAllDocs(outline: [OutlineNode]) -> [String: RichDoc] {

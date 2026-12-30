@@ -19,32 +19,62 @@ public struct NoteChunk: Equatable, Sendable {
     public var index: Int
     public var text: String
     public var contentHash: String
+    /// 来源段落 id（提示用；段落 id 可能随资料重写而变，不作身份）。
+    public var paragraphID: String
+    /// 相对资料纯文本（`note.doc?.plainText`）的 UTF-16 起始偏移。
+    public var charStart: Int
+    /// 相对资料纯文本的 UTF-16 结束偏移（不含）。
+    public var charEnd: Int
 }
 
 public enum NoteChunker {
+    public static let maxChars = 520
+    public static let overlap = 60
+
+    /// 按资料段落切块，并记录每块对应的段落与原始文本范围。
     public static func chunks(for note: Note) -> [NoteChunk] {
-        let excerpt = note.excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let annotation = note.annotation.trimmingCharacters(in: .whitespacesAndNewlines)
-        var combined = excerpt
-        if !annotation.isEmpty {
-            combined += (combined.isEmpty ? "" : "\n\n") + L("批注：") + annotation
+        let paragraphs: [(id: String, text: String)]
+        if let doc = note.doc, !doc.paragraphs.isEmpty {
+            paragraphs = doc.paragraphs.map { ($0.id, $0.text) }
+        } else {
+            let body = note.bodyText
+            paragraphs = body.isEmpty ? [] : body.components(separatedBy: "\n").map { ("", $0) }
         }
-        if combined.isEmpty { return [] }
-        let pieces = split(combined, maxChars: 520, overlap: 60)
-        return pieces.enumerated().map { index, text in
-            NoteChunk(index: index, text: text, contentHash: hash(text))
+        var result: [NoteChunk] = []
+        var paragraphOffset = 0
+        for paragraph in paragraphs {
+            for piece in split(paragraph.text) {
+                result.append(NoteChunk(index: result.count,
+                                        text: piece.text,
+                                        contentHash: hash(piece.text),
+                                        paragraphID: paragraph.id,
+                                        charStart: paragraphOffset + piece.start,
+                                        charEnd: paragraphOffset + piece.end))
+            }
+            paragraphOffset += (paragraph.text as NSString).length + 1
         }
+        return result
     }
 
-    private static func split(_ text: String, maxChars: Int, overlap: Int) -> [String] {
-        let characters = Array(text)
-        if characters.count <= maxChars { return [text] }
-        var pieces: [String] = []
+    private static func split(_ text: String) -> [(text: String, start: Int, end: Int)] {
+        let chars = Array(text)
+        guard !chars.isEmpty else { return [] }
+        var prefix = [0]
+        prefix.reserveCapacity(chars.count + 1)
+        for ch in chars { prefix.append(prefix[prefix.count - 1] + ch.utf16.count) }
+        if chars.count <= maxChars {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? [] : [(trimmed, 0, prefix[chars.count])]
+        }
+        var pieces: [(String, Int, Int)] = []
         var start = 0
-        while start < characters.count {
-            let end = min(start + maxChars, characters.count)
-            pieces.append(String(characters[start..<end]))
-            if end >= characters.count { break }
+        while start < chars.count {
+            let end = min(start + maxChars, chars.count)
+            let trimmed = String(chars[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                pieces.append((trimmed, prefix[start], prefix[end]))
+            }
+            if end >= chars.count { break }
             start = max(start + 1, end - overlap)
         }
         return pieces
@@ -65,8 +95,18 @@ public struct RetrievedSnippet: Identifiable, Equatable, Sendable {
     public var text: String
     public var score: Double
     public var cosine: Double?
+    /// 来源段落与原文范围提示（来自索引；可为空）。
+    public var paragraphID: String = ""
+    public var charStart: Int = 0
+    public var charEnd: Int = 0
 
     public var id: Int64 { chunkID }
+
+    public var locator: CitationLocator {
+        CitationLocator(paragraphID: paragraphID.isEmpty ? nil : paragraphID,
+                        charStart: charStart,
+                        charEnd: charEnd)
+    }
 
     public var displayBook: String {
         let trimmed = book.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -131,7 +171,10 @@ public enum HybridSearch {
                                            page: chunk.page,
                                            text: chunk.text,
                                            score: score,
-                                           cosine: vectorScores[chunk.id])
+                                           cosine: vectorScores[chunk.id],
+                                           paragraphID: chunk.paraID,
+                                           charStart: chunk.charStart,
+                                           charEnd: chunk.charEnd)
             if let existing = best[chunk.noteID], existing.score >= score { continue }
             best[chunk.noteID] = snippet
         }
@@ -183,7 +226,10 @@ public final class IndexService {
                                   text: chunk.text,
                                   contentHash: chunk.contentHash,
                                   embedding: vector,
-                                  embedModel: vector == nil ? nil : embedder?.modelID)
+                                  embedModel: vector == nil ? nil : embedder?.modelID,
+                                  paragraphID: chunk.paragraphID,
+                                  charStart: chunk.charStart,
+                                  charEnd: chunk.charEnd)
         }
         if embedder != nil {
             try index.setMeta(Self.signature(embedder: embedder), forKey: "embed_model")
@@ -218,7 +264,10 @@ public final class IndexService {
                                           text: chunk.text,
                                           contentHash: chunk.contentHash,
                                           embedding: vectors[i],
-                                          embedModel: embedder.modelID)
+                                          embedModel: embedder.modelID,
+                                          paragraphID: chunk.paragraphID,
+                                          charStart: chunk.charStart,
+                                          charEnd: chunk.charEnd)
                 }
             } else {
                 try index.deleteNote(note.id)
@@ -231,7 +280,10 @@ public final class IndexService {
                                           text: chunk.text,
                                           contentHash: chunk.contentHash,
                                           embedding: nil,
-                                          embedModel: nil)
+                                          embedModel: nil,
+                                          paragraphID: chunk.paragraphID,
+                                          charStart: chunk.charStart,
+                                          charEnd: chunk.charEnd)
                 }
             }
             processed += 1
