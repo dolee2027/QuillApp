@@ -60,6 +60,7 @@ final class EditorController: NSObject, ObservableObject {
     var onEditImage: ((ImageRef) -> Void)?
     var onAIAction: ((AIAction) -> Void)?
     var onAddSelectionToAI: (() -> Void)?
+    var onInlineCollaborate: (() -> Void)?
 
     var defaultSectionID: String { currentSectionIDs.first ?? "" }
 
@@ -96,6 +97,9 @@ final class EditorController: NSObject, ObservableObject {
         }
         textView.onContextMenuAddSelectionToAI = { [weak self] in
             self?.onAddSelectionToAI?()
+        }
+        textView.onContextMenuInlineCollaborate = { [weak self] in
+            self?.onInlineCollaborate?()
         }
         if let merged = pendingMerged {
             let ids = currentSectionIDs
@@ -475,6 +479,19 @@ final class EditorController: NSObject, ObservableObject {
         let windowRect = window.convertFromScreen(screenRect)
         let containerRect = container.convert(windowRect, from: nil)
         selectionAnchor = CGPoint(x: containerRect.minX, y: containerRect.minY)
+    }
+
+    /// 给定正文范围在编辑器容器坐标系中的锚点（范围文本中点处）。
+    /// 不要求编辑器持有键盘焦点，供原位协作浮层在焦点位于浮层内时持续跟随选区。
+    func anchorPoint(for range: NSRange) -> CGPoint? {
+        guard let tv = textView, let container = editorContainer, let window = tv.window else { return nil }
+        let length = (tv.string as NSString).length
+        guard length > 0 else { return nil }
+        let mid = min(max(0, range.location + max(0, range.length / 2)), length - 1)
+        let screenRect = tv.firstRect(forCharacterRange: NSRange(location: mid, length: 0), actualRange: nil)
+        let windowRect = window.convertFromScreen(screenRect)
+        let containerRect = container.convert(windowRect, from: nil)
+        return CGPoint(x: containerRect.minX, y: containerRect.minY)
     }
 
     private func refreshDerived() {

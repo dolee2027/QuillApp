@@ -92,6 +92,16 @@ struct AppTheme: Equatable {
     var aiWarning: Color { Color(hex: isDark ? 0xE39A8B : 0xA65343) }
     var aiSuccess: Color { Color(hex: isDark ? 0x8FBF9A : 0x4C8A5C) }
 
+    // MARK: 签条与键帽（原位协作浮层）
+
+    /// 浮层签条底色：比正文纸面略深一档，像夹在稿纸边上的便签。
+    var noteSurface: Color { Color(hex: floatingHex) }
+    var noteStroke: Color { Color(hex: hairlineHex) }
+    var noteShadow: Color { Color.black.opacity(isDark ? 0.38 : 0.12) }
+    /// 键帽底色与描边。
+    var keyCapFill: Color { Color(hex: fieldHex) }
+    var keyCapStroke: Color { Color(hex: hairlineHex) }
+
     var nsEditorBackground: NSColor { NSColor(hex: editorHex) }
     var nsSidebarBackground: NSColor { NSColor(hex: sidebarHex) }
     var nsWindowBackground: NSColor { NSColor(hex: windowHex) }
@@ -311,4 +321,15 @@ enum UIAssets {
     static let aiPanelWidth: CGFloat = 356
     static let topBarHeight: CGFloat = 44
     static let focusTransition: Double = 0.25
+}
+
+/// 原位协作条等浮层的度量与动效。
+enum OverlayMetrics {
+    static let maxWidth: CGFloat = 420
+    static let minWidth: CGFloat = 300
+    static let cornerRadius: CGFloat = 10
+    static let padding: CGFloat = 12
+    static let gap: CGFloat = 10
+    /// 轻微上浮 + 淡入，无弹跳。
+    static let appearDuration: Double = 0.14
 }

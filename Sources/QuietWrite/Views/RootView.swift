@@ -1350,18 +1350,6 @@ struct WritingPane: View {
                 }
             }
 
-            if model.workspace == .writing && !model.isFocusMode && model.materialHintCount > 0 && model.hasActiveSession {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        MaterialHintButton()
-                    }
-                }
-                .padding(.trailing, 18)
-                .padding(.bottom, 16)
-            }
-
             if model.isFocusMode {
                 if model.isFocusOutlineVisible, !model.isNoteWorkspace {
                     ZStack(alignment: .leading) {
@@ -1389,17 +1377,15 @@ struct WritingPane: View {
         }
     }
 
-    /// 主窗格：正文编辑器 + 选区操作条。
+    /// 主窗格：正文编辑器 + 选区旁的键盘原位协作条（⌘U）。
     private var primaryEditorArea: some View {
         ZStack(alignment: .topLeading) {
             EditorView(controller: model.activeEditor, settings: model.settings, theme: model.theme, showsPaper: model.isFocusMode)
                 .id(model.isNoteWorkspace ? "noteEditor" : "writingEditor")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !model.isFocusMode && model.activeEditor.selectionLength > 0, let anchor = model.activeEditor.selectionAnchor {
+            if let session = model.inlineSession {
                 GeometryReader { geo in
-                    SelectionActionBar()
-                        .position(x: min(max(anchor.x, 140), max(140, geo.size.width - 140)),
-                                  y: max(anchor.y - 44, 24))
+                    InlineCollaborationView(session: session, containerSize: geo.size)
                 }
                 .allowsHitTesting(true)
             }
@@ -1642,60 +1628,6 @@ struct FindBarView: View {
             .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.theme.hairline, lineWidth: 1))
             .disabled(disabled)
-    }
-}
-
-struct SelectionActionBar: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        HStack(spacing: 2) {
-            actionButton(.improve)
-            actionButton(.tighten)
-            actionButton(.expand)
-            actionButton(.verifySource)
-            actionButton(.continueWriting)
-        }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 9).fill(model.theme.floatingBackground))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(model.theme.hairline, lineWidth: 1))
-        .shadow(color: Color.black.opacity(model.theme.isDark ? 0.25 : 0.08), radius: 8, y: 2)
-    }
-
-    private func actionButton(_ action: AIAction) -> some View {
-        Button {
-            model.runSelectionAction(action)
-        } label: {
-            Text(action.title)
-                .font(.system(size: 12))
-                .foregroundColor(model.theme.text)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct MaterialHintButton: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        Button {
-            model.openMaterialsFromHint()
-        } label: {
-            HStack(spacing: 5) {
-                Circle().fill(model.theme.accent).frame(width: 5, height: 5)
-                Text(LF("材料 · %d", model.materialHintCount))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(model.theme.secondaryText)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 12).fill(model.theme.floatingBackground.opacity(0.92)))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(model.theme.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .help(L("点击查看 AI 找到的相关资料"))
     }
 }
 

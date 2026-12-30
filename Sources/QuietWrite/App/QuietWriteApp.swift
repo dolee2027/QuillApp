@@ -250,8 +250,8 @@ struct QuietWriteCommands: Commands {
                 model.toggleAIPanel()
             }
             .keyboardShortcut("j", modifiers: [.command, .option])
-            Button(L("把选区加入 AI 对话框")) {
-                model.addSelectionToAIComposer()
+            Button(L("在选区旁呼出协作条")) {
+                model.beginInlineCollaboration()
             }
             .keyboardShortcut("u", modifiers: [.command])
             .disabled(model.currentWork == nil)

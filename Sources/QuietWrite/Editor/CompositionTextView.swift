@@ -64,6 +64,7 @@ final class CompositionTextView: NSTextView {
     var onFocusChange: (() -> Void)?
     var onContextMenuAIAction: ((AIAction) -> Void)?
     var onContextMenuAddSelectionToAI: (() -> Void)?
+    var onContextMenuInlineCollaborate: (() -> Void)?
 
     var isEditorActive: Bool { window?.firstResponder === self }
 
@@ -606,9 +607,15 @@ final class CompositionTextView: NSTextView {
         }
 
         // AI 协作：选区入对话框 + 快捷写作动作。
+        let inlineTitle = hasSelection ? L("在选区旁协作") : L("在段落旁协作")
+        let inlineItem = NSMenuItem(title: inlineTitle, action: #selector(qwMenuInlineCollaborate(_:)), keyEquivalent: "u")
+        inlineItem.keyEquivalentModifierMask = .command
+        inlineItem.target = self
+        inlineItem.isEnabled = hasText && onContextMenuInlineCollaborate != nil
+        menu.addItem(inlineItem)
+
         let addTitle = hasSelection ? L("把选区加入 AI 对话框") : L("把当前段落加入 AI 对话框")
-        let addItem = NSMenuItem(title: addTitle, action: #selector(qwMenuAddSelectionToAI(_:)), keyEquivalent: "u")
-        addItem.keyEquivalentModifierMask = .command
+        let addItem = NSMenuItem(title: addTitle, action: #selector(qwMenuAddSelectionToAI(_:)), keyEquivalent: "")
         addItem.target = self
         addItem.isEnabled = hasText && onContextMenuAddSelectionToAI != nil
         menu.addItem(addItem)
@@ -723,6 +730,11 @@ final class CompositionTextView: NSTextView {
         menu.addItem(item)
     }
 
+    @objc private func qwMenuInlineCollaborate(_ sender: NSMenuItem) {
+        window?.makeFirstResponder(self)
+        onContextMenuInlineCollaborate?()
+    }
+
     @objc private func qwMenuAddSelectionToAI(_ sender: NSMenuItem) {
         window?.makeFirstResponder(self)
         onContextMenuAddSelectionToAI?()
@@ -788,12 +800,12 @@ final class CompositionTextView: NSTextView {
         if event.keyCode == 53 && !hasMarkedText() {
             if onEscape?() == true { return }
         }
-        // ⌘U：把当前选区（无选区时为当前段落）加入 AI 对话框，优先于 NSTextView 默认按键绑定。
+        // ⌘U：在选区（无选区时为当前段落）旁呼出键盘原位协作条，优先于 NSTextView 默认按键绑定。
         let relevantModifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if !hasMarkedText(),
            relevantModifiers == .command,
            event.charactersIgnoringModifiers?.lowercased() == "u" {
-            onContextMenuAddSelectionToAI?()
+            onContextMenuInlineCollaborate?()
             return
         }
         super.keyDown(with: event)

@@ -100,6 +100,30 @@ public struct RetrievedSnippet: Identifiable, Equatable, Sendable {
     public var charStart: Int = 0
     public var charEnd: Int = 0
 
+    public init(chunkID: Int64,
+                noteID: String,
+                book: String,
+                author: String,
+                page: String,
+                text: String,
+                score: Double,
+                cosine: Double? = nil,
+                paragraphID: String = "",
+                charStart: Int = 0,
+                charEnd: Int = 0) {
+        self.chunkID = chunkID
+        self.noteID = noteID
+        self.book = book
+        self.author = author
+        self.page = page
+        self.text = text
+        self.score = score
+        self.cosine = cosine
+        self.paragraphID = paragraphID
+        self.charStart = charStart
+        self.charEnd = charEnd
+    }
+
     public var id: Int64 { chunkID }
 
     public var locator: CitationLocator {

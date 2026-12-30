@@ -190,6 +190,10 @@ final class AppModel: ObservableObject {
     @Published var isStreamingAI = false
     @Published var ambientResults: [RetrievedSnippet] = []
     @Published var materialHintCount = 0
+    /// 选区旁的原位协作会话（⌘U 呼出）；nil 表示未打开。
+    @Published var inlineSession: InlineSession? = nil
+    var inlineTask: Task<Void, Never>? = nil
+    var inlineFocusSerial: Int = 0
     @Published var showMaterialsExpanded = false
     @Published var composerText = ""
     @Published var composerContext: [AIContextItem] = []
@@ -362,6 +366,9 @@ final class AppModel: ObservableObject {
         editor.onAddSelectionToAI = { [weak self] in
             self?.addSelectionToAIComposer()
         }
+        editor.onInlineCollaborate = { [weak self] in
+            self?.beginInlineCollaboration()
+        }
 
         noteEditor.onDocumentChanged = { [weak self] merged in
             self?.noteEditorProduced(merged)
@@ -382,6 +389,9 @@ final class AppModel: ObservableObject {
         }
         noteEditor.onAddSelectionToAI = { [weak self] in
             self?.addSelectionToAIComposer()
+        }
+        noteEditor.onInlineCollaborate = { [weak self] in
+            self?.beginInlineCollaboration()
         }
 
         splitEditor.onDocumentChanged = { [weak self] merged in
@@ -425,9 +435,15 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.handleMouseMoved(event) }
             return event
         }
-        // Esc：查找条打开时先关闭查找条；否则专注态下退出回普通视图。
+        // Esc：原位协作条打开时先交给协作条逐级回退；查找条其次；否则专注态下退出回普通视图。
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard event.keyCode == 53, let self else { return event }
+            guard let self else { return event }
+            if self.inlineSession != nil {
+                let editing = self.focus.window?.firstResponder as? NSTextView
+                if editing?.hasMarkedText() == true { return event }
+                if self.handleInlineKey(event: event) { return nil }
+            }
+            guard event.keyCode == 53 else { return event }
             if self.activeEditor.isFindBarVisible {
                 let editing = self.focus.window?.firstResponder as? NSTextView
                 if editing?.hasMarkedText() == true { return event }
@@ -661,6 +677,7 @@ final class AppModel: ObservableObject {
         projectStore = nil
         currentProject = nil
         support = WritingSupportFile()
+        closeInlineCollaboration(restoreFocus: false)
         outline = []
         sectionDocs = [:]
         selectedNodeID = nil
@@ -1499,6 +1516,7 @@ final class AppModel: ObservableObject {
     private func openSession(sectionIDs: [String], selected: String?, volumeLabels: [String: String] = [:]) {
         saveEditorNow()
         flushNoteDraftIfNeeded()
+        closeInlineCollaboration(restoreFocus: false)
         noteEditor.detach()
         selectedNodeID = selected
         workspace = .writing
@@ -2074,6 +2092,7 @@ final class AppModel: ObservableObject {
 
     func openNote(id: String) {
         if workspace == .note(id) { return }
+        closeInlineCollaboration(restoreFocus: false)
         recordNavigation(to: .note(id))
         saveEditorNow()
         flushNoteDraftIfNeeded()
@@ -3508,6 +3527,10 @@ final class AppModel: ObservableObject {
     }
 
     func handleEscape() -> Bool {
+        if inlineSession != nil {
+            handleInlineEscape()
+            return true
+        }
         guard isFocusMode else { return false }
         exitFocus()
         return true
