@@ -171,7 +171,7 @@ private struct TipFrameKey: PreferenceKey {
     }
 }
 
-/// 停留约 0.35 秒后在控件下方显示深色提示气泡，样式与 Scrivener / Word 的「写全屏」提示一致。
+/// 停留约 0.35 秒后在控件下方显示深色提示气泡，样式与 Word 的「写全屏」提示一致。
 struct QWHoverTipModifier: ViewModifier {
     @EnvironmentObject var model: AppModel
     let text: String

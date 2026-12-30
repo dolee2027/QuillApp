@@ -226,23 +226,21 @@ struct EditorTypography {
     func paragraphStyle(for style: ParagraphStyle, font: NSFont, alignment: ParagraphAlignment? = nil, list: NSTextList? = nil) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         let base = CGFloat(settings.fontSize)
-        let natural = Self.measuringLayoutManager.defaultLineHeight(for: font)
-        let factor: CGFloat = style.isHeading ? max(1.28, CGFloat(settings.lineHeight) - 0.28) : CGFloat(settings.lineHeight)
-        if natural > 0 {
-            p.lineHeightMultiple = (font.pointSize * factor) / natural
-        }
+        // 与 Word 的「多倍行距」一致：lineHeightMultiple 直接是字体单倍行高的倍数。
+        let bodyFactor = max(1.0, CGFloat(settings.lineHeight))
+        let factor: CGFloat = style.isHeading ? max(1.0, bodyFactor * 0.85) : bodyFactor
+        p.lineHeightMultiple = factor
         switch style {
         case .body:
             p.alignment = .natural
             if settings.firstLineIndent {
                 p.firstLineHeadIndent = base * 2
                 p.headIndent = 0
-                p.paragraphSpacing = 0
             } else {
                 p.firstLineHeadIndent = 0
                 p.headIndent = 0
-                p.paragraphSpacing = base * 0.55
             }
+            p.paragraphSpacing = base * CGFloat(max(0, settings.paragraphSpacing))
         case .h1:
             p.paragraphSpacingBefore = base * 1.6
             p.paragraphSpacing = base * 0.7

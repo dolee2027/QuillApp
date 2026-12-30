@@ -261,10 +261,15 @@ struct SettingsView: View {
                     Spacer(minLength: 0)
                 }
                 sliderRow(L("字号"), value: settingBinding(\.fontSize), range: 13...24, step: 1, display: "\(Int(model.settings.fontSize)) pt")
-                sliderRow(L("行距"), value: settingBinding(\.lineHeight), range: 1.4...2.2, step: 0.05, display: String(format: "%.2f", model.settings.lineHeight))
+                sliderRow(L("行距"), value: settingBinding(\.lineHeight), range: 1.0...2.2, step: 0.05, display: String(format: "%.2f×", model.settings.lineHeight))
+                sliderRow(L("段间距"), value: settingBinding(\.paragraphSpacing), range: 0...1.5, step: 0.05, display: String(format: "%.1f pt", model.settings.paragraphSpacing * model.settings.fontSize))
                 sliderRow(L("栏宽"), value: settingBinding(\.columnWidth), range: 520...820, step: 20, display: "\(Int(model.settings.columnWidth))")
+                Text(L("行距以单倍行高为基准（同 Word）；段间距以字号为单位，有首行缩进时建议 0–0.4，无缩进时建议 0.75–1.0。"))
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 9) {
-                    toggleRow(L("首行缩进"), subtitle: L("中文段落首行缩进两字；关闭后改为段间距。"), isOn: settingBinding(\.firstLineIndent))
+                    toggleRow(L("首行缩进"), subtitle: L("中文段落首行缩进两字；关闭后建议把段间距调大。"), isOn: settingBinding(\.firstLineIndent))
                     toggleRow(L("打字机滚动"), subtitle: L("内容超过半屏后，输入时让光标所在行保持在屏幕正中。"), isOn: settingBinding(\.typewriterScrolling))
                     toggleRow(L("当前行高亮"), subtitle: L("在正文中淡淡标出光标所在的一行。"), isOn: settingBinding(\.currentLineHighlight))
                     toggleRow(L("顶部栏自动隐藏"), subtitle: L("像 Word 一样，鼠标离开窗口顶部时收起系统菜单栏（Quill / 文件 / 编辑 …）、窗口红绿灯按钮与第一排导航栏（项目菜单 / 视图切换 / 主题 / 专注 / AI / 设置），移回屏幕顶部时恢复；文档工具栏始终保留。"), isOn: Binding(

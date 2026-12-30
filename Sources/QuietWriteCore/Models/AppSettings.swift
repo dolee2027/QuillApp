@@ -193,7 +193,7 @@ public enum AIInteractionMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Scrivener 式「焦点」强度：关闭 / 行焦点 / 句焦点 / 段焦点。
+/// 「焦点」强度：关闭 / 行焦点 / 句焦点 / 段焦点。
 public enum FocusHighlight: String, Codable, CaseIterable, Sendable {
     case off
     case line
@@ -276,9 +276,17 @@ public enum ThemeName: String, Codable, CaseIterable, Sendable {
 }
 
 public struct AppSettings: Codable, Equatable, Sendable {
-    /// 专注模式底部调节条回默认值的基准（缩放以 17pt 为 100%，纸宽 680，淡化 0）。
+    /// 专注模式底部调节条回默认值的基准（缩放以 17pt 为 100%，纸宽 620，淡化 0）。
     public static let defaultFontSize: Double = 17
-    public static let defaultColumnWidth: Double = 680
+    public static let defaultColumnWidth: Double = 620
+    /// 行高：单倍行高的倍数（与 Word 的「多倍行距」一致），默认约等于字号的 2 倍。
+    public static let defaultLineHeight: Double = 1.5
+    /// 段间距：字号的倍数（0 = 无段间距）。
+    public static let defaultParagraphSpacing: Double = 0.3
+    /// 行高语义版本：旧版是「字号倍数」（CSS 语义），v2 起改为「单倍行高倍数」。
+    public static let currentLineHeightScaleVersion: Int = 2
+    /// 宋体自然行高约为字号的 1.41 倍，用于把旧版行高换算为等效的新值。
+    private static let legacyLineHeightRatio: Double = 1.41
     public static let defaultFocusDimLevel: Double = 0
     /// 从「关闭焦点」切换到行 / 句 / 段焦点时的默认淡化强度，保证焦点立即可见。
     public static let defaultFocusDimWhenHighlighting: Double = 0.6
@@ -286,14 +294,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var language: AppLanguage = .zh
     public var fontName: String = "Songti SC"
     public var fontSize: Double = AppSettings.defaultFontSize
-    public var lineHeight: Double = 1.75
+    public var lineHeight: Double = AppSettings.defaultLineHeight
+    /// 旧版保存的 lineHeight（× 字号）自动等价换算为「× 单倍行高」，并记为当前版本。
+    public var lineHeightScaleVersion: Int = AppSettings.currentLineHeightScaleVersion
+    public var paragraphSpacing: Double = AppSettings.defaultParagraphSpacing
     public var columnWidth: Double = AppSettings.defaultColumnWidth
     public var firstLineIndent: Bool = true
     public var typewriterScrolling: Bool = true
     public var currentLineHighlight: Bool = true
     public var autoHideTopBars: Bool = true
     public var showStatusBar: Bool = true
-    /// 当前段之外的淡化程度（0 = 不淡化，1 = 最强），模仿 Scrivener 的背景淡化。
+    /// 当前段之外的淡化程度（0 = 不淡化，1 = 最强）。
     public var focusDimLevel: Double = AppSettings.defaultFocusDimLevel
     /// 焦点模式：只亮起光标所在的行 / 句 / 段，其余文字淡化。
     public var focusHighlight: FocusHighlight = .off
@@ -332,13 +343,29 @@ public struct AppSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// 把旧版「× 字号」的行高换算为「× 单倍行高」，并保留 0.05 精度。
+    public static func lineHeightFromLegacyFontSizeMultiple(_ value: Double) -> Double {
+        let converted = value / legacyLineHeightRatio
+        return (converted * 20).rounded() / 20
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         theme = try c.decodeIfPresent(ThemeName.self, forKey: .theme) ?? .paper
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .zh
         fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Songti SC"
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Self.defaultFontSize
-        lineHeight = try c.decodeIfPresent(Double.self, forKey: .lineHeight) ?? 1.75
+        let lineHeightVersion = try c.decodeIfPresent(Int.self, forKey: .lineHeightScaleVersion) ?? 1
+        if let savedLineHeight = try c.decodeIfPresent(Double.self, forKey: .lineHeight) {
+            // 旧设置的行高是「字号倍数」：自动等价换算，保持原有视觉行距。
+            lineHeight = lineHeightVersion < Self.currentLineHeightScaleVersion
+                ? Self.lineHeightFromLegacyFontSizeMultiple(savedLineHeight)
+                : savedLineHeight
+        } else {
+            lineHeight = Self.defaultLineHeight
+        }
+        lineHeightScaleVersion = Self.currentLineHeightScaleVersion
+        paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing) ?? Self.defaultParagraphSpacing
         columnWidth = try c.decodeIfPresent(Double.self, forKey: .columnWidth) ?? Self.defaultColumnWidth
         firstLineIndent = try c.decodeIfPresent(Bool.self, forKey: .firstLineIndent) ?? true
         typewriterScrolling = try c.decodeIfPresent(Bool.self, forKey: .typewriterScrolling) ?? true

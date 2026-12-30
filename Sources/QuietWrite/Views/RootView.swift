@@ -257,7 +257,7 @@ struct TopBar: View {
         .background(model.theme.windowBackground)
     }
 
-    /// 当前创作项目名放在侧栏顶部，与 Scrivener 的项目根节点一致；点击可切换或新建项目。
+    /// 当前创作项目名放在侧栏顶部，与项目根节点一致；点击可切换或新建项目。
     private var projectMenu: some View {
         Menu {
             Section(L("工程")) {
@@ -350,7 +350,7 @@ struct TopBar: View {
 }
 
 /// 文档工具栏：与下方编辑区精确对齐。
-/// Word / Scrivener 式一体框：样式直接以真实字形预览排列，其余功能用清晰图标 + 悬停提示。
+/// Word 式一体框：样式直接以真实字形预览排列，其余功能用清晰图标 + 悬停提示。
 struct DocumentToolbar: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var editor: EditorController
@@ -428,7 +428,7 @@ struct DocumentToolbar: View {
                 boxSeparator
 
                 Menu {
-                    ForEach([1.4, 1.5, 1.6, 1.8, 2.0, 2.2], id: \.self) { value in
+                    ForEach([1.1, 1.2, 1.3, 1.4, 1.5, 2.0], id: \.self) { value in
                         Button {
                             updateSettings { $0.lineHeight = value }
                         } label: {
@@ -759,7 +759,7 @@ struct DocumentToolbar: View {
     }
 }
 
-/// 带默认值刻度、可选 Scrivener 式刻度尺、支持双击恢复默认的轻量 NSSlider。
+/// 带默认值刻度、可选刻度尺、支持双击恢复默认的轻量 NSSlider。
 private struct DefaultValueSlider: NSViewRepresentable {
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -830,7 +830,7 @@ private struct DefaultValueSlider: NSViewRepresentable {
 final class DoubleClickSlider: NSSlider {
     var onDoubleClick: (() -> Void)?
     var tickColor: NSColor = .controlAccentColor
-    /// Scrivener 式缩放刻度线的间隔数（0 表示不绘制刻度尺）。
+    /// 缩放刻度线的间隔数（0 表示不绘制刻度尺）。
     var rulerTickCount: Int = 0 {
         didSet { if oldValue != rulerTickCount { needsDisplay = true } }
     }
@@ -907,7 +907,7 @@ private struct RefuseFirstResponderGuard: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// Scrivener 式 Focus 菜单：自己控制的 AppKit 按钮弹出 NSMenu，按钮明确拒绝第一响应者，
+/// Focus 菜单：自己控制的 AppKit 按钮弹出 NSMenu，按钮明确拒绝第一响应者，
 /// 选完焦点后正文编辑器保持焦点，光标不消失、可直接继续打字。
 private struct FocusMenuControl: NSViewRepresentable {
     let selection: FocusHighlight
@@ -978,7 +978,7 @@ private struct FocusMenuControl: NSViewRepresentable {
     }
 }
 
-/// Scrivener 式的底部自由调节条：缩放刻度尺、栏宽、淡化、焦点模式与打字机模式。
+/// 底部自由调节条：缩放刻度尺、栏宽、淡化、焦点模式与打字机模式。
 struct StatusBarView: View {
     @EnvironmentObject var model: AppModel
     @State private var restoreWork: DispatchWorkItem?
@@ -1010,6 +1010,12 @@ struct StatusBarView: View {
                 set: { v in setSettings { $0.columnWidth = v } }
             ), range: 520...820, step: 20, defaultValue: AppSettings.defaultColumnWidth,
                defaultDisplay: "\(Int(AppSettings.defaultColumnWidth))", display: "\(Int(model.settings.columnWidth))", width: 140)
+            compactSlider(L("段间距"), value: Binding(
+                get: { model.settings.paragraphSpacing },
+                set: { v in setSettings { $0.paragraphSpacing = v } }
+            ), range: 0...1.5, step: 0.05, defaultValue: AppSettings.defaultParagraphSpacing,
+               defaultDisplay: String(format: "%.1f pt", AppSettings.defaultParagraphSpacing * model.settings.fontSize),
+               display: String(format: "%.1f pt", model.settings.paragraphSpacing * model.settings.fontSize), width: 140)
             compactSlider(L("淡化"), value: Binding(
                 get: { model.settings.focusDimLevel },
                 set: { v in setSettings { $0.focusDimLevel = v } }
@@ -1032,10 +1038,16 @@ struct StatusBarView: View {
         .shadow(color: Color.black.opacity(model.isFocusMode && model.theme.isDark ? 0.35 : 0.08), radius: 12, y: 3)
     }
 
-    /// Scrivener 式缩放：百分比读数 + 带刻度线的滑块，双击恢复 100%。
+    /// 缩放：百分比读数 + 带刻度线的滑块，双击恢复 100%。
     private var zoomControl: some View {
         let display = "\(zoomPercent)%"
         return HStack(spacing: 7) {
+            Text(L("缩放"))
+                .font(.system(size: 12))
+                .foregroundColor(model.theme.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
             Text(display)
                 .font(.system(size: 11.5, weight: .medium, design: .rounded))
                 .monospacedDigit()
@@ -1055,7 +1067,7 @@ struct StatusBarView: View {
         .qwTooltip(LF("%@：%@ · 默认 %@（双击滑块恢复默认）", L("缩放刻度"), display, "100%"))
     }
 
-    /// Scrivener 式 Focus 菜单：关闭 / 行焦点 / 句焦点 / 段焦点。
+    /// Focus 菜单：关闭 / 行焦点 / 句焦点 / 段焦点。
     private var focusMenu: some View {
         FocusMenuControl(
             selection: model.settings.focusHighlight,
@@ -1068,7 +1080,7 @@ struct StatusBarView: View {
         .frame(width: 48, height: 34)
     }
 
-    /// Scrivener 式 Typewriter 开关：内容超过半屏后，输入时让光标所在行保持在屏幕正中。
+    /// Typewriter 开关：内容超过半屏后，输入时让光标所在行保持在屏幕正中。
     private var typewriterButton: some View {
         let active = model.settings.typewriterScrolling
         return Button {
@@ -1119,12 +1131,18 @@ struct StatusBarView: View {
             Text(label)
                 .font(.system(size: 12))
                 .foregroundColor(model.theme.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
             DefaultValueSlider(value: value, range: range, step: step, defaultValue: defaultValue,
                                tickColor: NSColor(model.theme.accent))
                 .frame(width: width * 0.62, height: 16)
             Text(display)
                 .font(.system(size: 11.5, weight: isDefault ? .medium : .regular))
                 .foregroundColor(isDefault ? model.theme.accent : model.theme.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
                 .frame(width: 42, alignment: .trailing)
         }
         .qwTooltip(LF("%@：%@ · 默认 %@（双击滑块恢复默认）", label, display, defaultDisplay))
@@ -1145,7 +1163,7 @@ struct StatusBarView: View {
     }
 }
 
-/// Scrivener 式的「编辑图像」面板：水平/垂直尺寸、锁定纵横比、原始像素与 DPI 信息。
+/// 「编辑图像」面板：水平/垂直尺寸、锁定纵横比、原始像素与 DPI 信息。
 struct ImageEditorSheet: View {
     @EnvironmentObject var model: AppModel
     let ref: ImageRef
@@ -1401,7 +1419,7 @@ struct WritingPane: View {
     }
 }
 
-/// Scrivener 式正文标题栏：后退 / 前进、可编辑标题、上一 / 下一文档与分屏开关。
+/// 正文标题栏：后退 / 前进、可编辑标题、上一 / 下一文档与分屏开关。
 struct DocumentHeaderBar: View {
     @EnvironmentObject var model: AppModel
     let pane: DocumentPane

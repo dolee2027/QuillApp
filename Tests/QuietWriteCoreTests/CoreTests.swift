@@ -1255,7 +1255,30 @@ struct SettingsTests {
         #expect(settings.fontSize == AppSettings.defaultFontSize)
         #expect(settings.columnWidth == AppSettings.defaultColumnWidth)
         #expect(settings.focusDimLevel == AppSettings.defaultFocusDimLevel)
-        #expect(settings.fontSize == 17 && settings.columnWidth == 680 && settings.focusDimLevel == 0)
+        #expect(settings.fontSize == 17 && settings.columnWidth == 620 && settings.focusDimLevel == 0)
+        #expect(settings.lineHeight == AppSettings.defaultLineHeight)
+        #expect(settings.paragraphSpacing == AppSettings.defaultParagraphSpacing)
+    }
+
+    @Test func legacyLineHeightIsConvertedToLineHeightMultipleSemantics() throws {
+        let json = "{\"lineHeight\":1.75}"
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        #expect(settings.lineHeightScaleVersion == AppSettings.currentLineHeightScaleVersion)
+        #expect(settings.lineHeight == 1.25)
+    }
+
+    @Test func currentLineHeightIsPreservedAndParagraphSpacingRoundTrips() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("qw-settings-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(url: dir.appendingPathComponent("settings.json"))
+        var changed = AppSettings()
+        changed.lineHeight = 1.55
+        changed.paragraphSpacing = 0.8
+        try store.save(changed)
+        let loaded = store.load()
+        #expect(loaded == changed)
+        #expect(loaded.lineHeight == 1.55)
+        #expect(loaded.paragraphSpacing == 0.8)
     }
 
     @Test func defaultSettingsRoundTrip() throws {

@@ -22,10 +22,12 @@ final class EditorContainerView: NSView {
 
     private var theme: AppTheme = .paper
     private var showsPaper = false
-    private var columnWidth: CGFloat = 680
+    private var columnWidth: CGFloat = CGFloat(AppSettings.defaultColumnWidth)
 
     /// Horizontal paper margin on each side of the text column.
-    static let paperMargin: CGFloat = 72
+    /// 按 A4 + 2.54 cm 页边距的常见版心比例，正文约占纸宽的 76%；按同样比例，
+    /// 620pt 正文列对应约 96pt（3.4 cm）的左右页边距。
+    static let paperMargin: CGFloat = 96
 
     override var isFlipped: Bool { true }
 

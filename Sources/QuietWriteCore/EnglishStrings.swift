@@ -378,6 +378,13 @@ public enum EnglishStrings {
         "至少需要两个小节才能分屏": "At least two sections are needed to split the view.",
         "焦点模式仅在专注模式下生效。": "Focus modes are available only in Focus (full-screen) mode.",
         "内容超过半屏后，输入时让光标所在行保持在屏幕正中。": "Once the text fills more than half the screen, keep the cursor's line centered while typing.",
+
+        // 行高与段间距
+        "段间距": "Paragraph Spacing",
+        "行距以单倍行高为基准（同 Word）；段间距以字号为单位，有首行缩进时建议 0–0.4，无缩进时建议 0.75–1.0。":
+            "Line spacing is a multiple of the font's single line height (like Word); paragraph spacing is a multiple of the font size — 0–0.4 with first-line indent, 0.75–1.0 without.",
+        "中文段落首行缩进两字；关闭后建议把段间距调大。":
+            "Indent the first line of Chinese paragraphs by two characters; when off, increase paragraph spacing.",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

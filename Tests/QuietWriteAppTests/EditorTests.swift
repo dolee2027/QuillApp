@@ -769,8 +769,9 @@ struct FocusPaperTests {
         h.container.frame = NSRect(x: 0, y: 0, width: 1312, height: 848)
         let sheet = h.container.sheetRect
         #expect(sheet != nil)
-        #expect(sheet?.width == 824)
-        #expect(sheet?.minX == 244)
+        let expectedWidth = 680 + EditorContainerView.paperMargin * 2
+        #expect(sheet?.width == expectedWidth)
+        #expect(sheet?.minX == ((1312 - expectedWidth) / 2).rounded())
 
         h.container.frame = NSRect(x: 0, y: 0, width: 800, height: 848)
         // 窄栏下纸张贴合可视宽度，不再因固定栏宽而裁切或失去纸张。
@@ -1114,7 +1115,7 @@ struct PaneLayoutTests {
         tv.configure(settings: AppSettings(), theme: AppTheme.paper)
         scroll.documentView = tv
         tv.updateColumnInsets()
-        #expect(container.size.width <= 420 - 56 + 0.5)
+        #expect(container.size.width <= 420 - 80 + 0.5)
         #expect(tv.textContainerInset.width + container.size.width <= 420 + 0.5)
     }
 }

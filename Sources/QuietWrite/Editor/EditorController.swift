@@ -142,7 +142,7 @@ final class EditorController: NSObject, ObservableObject {
 
     private var effectiveColumnWidth: CGFloat? {
         guard let width = editorContainer?.bounds.width, width > 0 else { return nil }
-        return max(200, min(CGFloat(currentSettings.columnWidth), width - 56))
+        return max(200, min(CGFloat(currentSettings.columnWidth), width - 80))
     }
 
     private func apply(merged: MergedDoc, sectionIDs: [String], settings: AppSettings, theme: AppTheme, preserveSelection: Bool, volumeLabels: [String: String] = [:]) {

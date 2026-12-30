@@ -20,7 +20,7 @@ public enum ParagraphStyle: String, Codable, CaseIterable, Sendable {
     case h2
     case h3
     case quote
-    // 列表样式（Word / Scrivener 式）
+    // 列表样式（Word 式）
     case bullet
     case bulletCircle
     case bulletSquare

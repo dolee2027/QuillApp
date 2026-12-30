@@ -44,7 +44,7 @@ final class CompositionTextView: NSTextView {
     var qwSettings = AppSettings()
     var qwTheme: AppTheme = .paper
     var assetsDir: URL?
-    var columnWidth: CGFloat = 680
+    var columnWidth: CGFloat = CGFloat(AppSettings.defaultColumnWidth)
     var isTypewriterEnabled = false
     var isCurrentLineHighlightEnabled = true
     /// 当前段之外的淡化强度（0...1）。
@@ -152,7 +152,7 @@ final class CompositionTextView: NSTextView {
 
     func updateColumnInsets() {
         let available = enclosingScrollView?.contentSize.width ?? superview?.bounds.width ?? columnWidth
-        let side = max(28, (available - columnWidth) / 2)
+        let side = max(40, (available - columnWidth) / 2)
         // 中间栏被两侧面板挤窄时，同步收窄文字列，避免文字与图片超出可视区被裁切。
         let fittedWidth = max(200, min(columnWidth, available - side * 2))
         if let container = textContainer, abs(container.size.width - fittedWidth) > 0.5 {
@@ -1069,7 +1069,7 @@ final class CompositionTextView: NSTextView {
 
     // MARK: - Background drawing
 
-    /// Scrivener 式「焦点」：只亮起光标所在的行 / 句 / 段，其余可见文字覆上一层纸色。
+    /// 「焦点」：只亮起光标所在的行 / 句 / 段，其余可见文字覆上一层纸色。
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         drawListMarkers(in: dirtyRect)
@@ -1110,7 +1110,7 @@ final class CompositionTextView: NSTextView {
             }
         }
         path.windingRule = .evenOdd
-        // Scrivener 式强对比：非焦点文字几乎融进纸色，只留很弱的轮廓。
+        // 强对比：非焦点文字几乎融进纸色，只留很弱的轮廓。
         let dimAlpha = min(0.9, CGFloat(focusDimLevel) * 1.4)
         qwTheme.nsEditorBackground.withAlphaComponent(dimAlpha).setFill()
         path.fill()

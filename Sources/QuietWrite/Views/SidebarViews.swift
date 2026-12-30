@@ -64,7 +64,7 @@ struct SidebarView: View {
 
 // MARK: - Shared sidebar footer
 
-/// Typora / Scrivener 式侧栏底栏：与各页签内容同列，固定高度，不与正文滚动重叠。
+/// 侧栏底栏：与各页签内容同列，固定高度，不与正文滚动重叠。
 struct SidebarFooterBar<Content: View>: View {
     @EnvironmentObject var model: AppModel
     let content: () -> Content
@@ -267,7 +267,7 @@ struct BinderRow: View {
                     .frame(width: 14)
             } else {
                 Color.clear.frame(width: 12, height: 1)
-                // Scrivener 式文稿标识：用「文」字代替三横线，一眼区分卷与正文。
+                // 文稿标识：用「文」字代替三横线，一眼区分卷与正文。
                 Text("文")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundColor(model.theme.secondaryText.opacity(0.85))
@@ -541,7 +541,7 @@ struct ResearchSidebarView: View {
             case .renameLibrary:
                 return L("输入新的资料库名称。")
             case .newFolder:
-                return L("文件夹可以像在 Scrivener 里那样层层嵌套，用来按年份、书名或主题整理资料。")
+                return L("文件夹可以层层嵌套，用来按年份、书名或主题整理资料。")
             case .renameFolder:
                 return L("输入新的文件夹名称。")
             case .renameNote:

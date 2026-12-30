@@ -15,7 +15,7 @@
 import SwiftUI
 import QuietWriteCore
 
-/// 结构视图：借鉴 Scrivener 的「标题和摘要」一体列 + 文件夹/文稿同列呈现，
+/// 结构视图：采用「标题和摘要」一体列 + 文件夹/文稿同列呈现，
 /// 同时保留 Quill 自己的优点：摘要可直接书写、状态与字数目标可编辑、点击标题即进入正文。
 struct OutlineTableView: View {
     @EnvironmentObject var model: AppModel
@@ -136,7 +136,7 @@ struct OutlineTableRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            // 标题和摘要合在一列，像 Scrivener 一样自然：标题在上，摘要可直接在下方书写。
+            // 标题和摘要合在一列：标题在上，摘要可直接在下方书写。
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Color.clear.frame(width: CGFloat(max(0, row.depth - 1)) * 14, height: 1)

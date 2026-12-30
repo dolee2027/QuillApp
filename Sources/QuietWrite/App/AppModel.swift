@@ -93,7 +93,7 @@ final class AppModel: ObservableObject {
         didSet { if settingsVisible { topBarVisible = true } }
     }
     @Published var selectedNodeID: String?
-    /// Binder 多选（Scrivener 式多卷同时显示）。
+    /// Binder 多选（式样：多个卷章可同时显示）。
     @Published var selectedBinderNodes: [String] = []
     /// 多卷会话中，每个卷第一小节对应的卷标题，用于绘制分隔标示。
     @Published var volumeLabelsBySection: [String: String] = [:]
@@ -111,7 +111,7 @@ final class AppModel: ObservableObject {
     @Published var imageEditorRef: ImageRef? {
         didSet { if imageEditorRef != nil { topBarVisible = true } }
     }
-    @Published var imageEditorMaxWidth: CGFloat = 680
+    @Published var imageEditorMaxWidth: CGFloat = CGFloat(AppSettings.defaultColumnWidth)
     @Published var hoverTip: HoverTip?
     /// 第一排顶部导航栏是否可见；同时驱动系统菜单栏与标题栏红绿灯按钮的自动隐藏。
     @Published var topBarVisible = true {
