@@ -282,8 +282,7 @@ struct SettingsView: View {
                         }
                     ))
                     toggleRow(L("底部调节条"), subtitle: L("显示缩放刻度与焦点、打字机模式。"), isOn: settingBinding(\.showStatusBar))
-                    toggleRow(L("协作模式"), subtitle: L("写作时，在右下角悄悄递上与当前段落相关的资料。"), isOn: settingBinding(\.cooperativeMode))
-                    toggleRow(L("检索资料"), subtitle: L("让 AI 从你的资料中查找可引用的材料。关闭后 AI 只依据正文。"), isOn: settingBinding(\.enableRetrieval))
+                    toggleRow(L("检索资料"), subtitle: L("在你主动请求 AI（AI 栏提问、核出处、找积累）时才从资料中查找可引用的材料；不会在写作时自动打断。关闭后 AI 只依据正文与作者附上的上下文。"), isOn: settingBinding(\.enableRetrieval))
                     toggleRow(L("附带本小节全文"), subtitle: L("AI 请求时附上当前小节全文（更准，但消耗更多 token）。"), isOn: settingBinding(\.includeSectionInContext))
                 }
                 .padding(.top, 2)

@@ -85,6 +85,8 @@ struct Suggestion: Identifiable, Equatable {
     var titleOverride: String? = nil
     /// 由「技能」生成的建议记录技能 id，便于重新生成时复用同一技能。
     var skillID: String? = nil
+    /// 生成这条建议时实际送出的资料清单；采纳时按它还原引用，而不是按工程现有资料推断。
+    var manifest: SentContextManifest? = nil
 
     var title: String { titleOverride ?? (action.title + L("建议")) }
 }

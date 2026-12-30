@@ -64,6 +64,7 @@ final class AIConversationStore {
         var status: String
         var titleOverride: String?
         var skillID: String? = nil
+        var manifest: SentContextManifest? = nil
     }
 
     private struct StoredPlanStep: Codable {
@@ -127,7 +128,8 @@ final class AIConversationStore {
                                           sectionIDs: s.sectionIDs,
                                           status: status,
                                           titleOverride: s.titleOverride,
-                                          skillID: s.skillID)
+                                          skillID: s.skillID,
+                                          manifest: s.manifest)
         }
         var plan: StoredPlan?
         if let p = message.plan {
@@ -178,7 +180,8 @@ final class AIConversationStore {
                                             sectionIDs: s.sectionIDs,
                                             status: status(from: s.status),
                                             titleOverride: s.titleOverride,
-                                            skillID: s.skillID)
+                                            skillID: s.skillID,
+                                            manifest: s.manifest)
         }
         message.mode = stored.mode
         message.contextChips = stored.contextChips

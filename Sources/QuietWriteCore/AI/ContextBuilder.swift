@@ -81,6 +81,8 @@ public struct SelectionContext: Equatable, Sendable {
     public var fullSectionMarkdown: String?
     public var materials: [RetrievedSnippet]
     public var attachments: [AIContextAttachment]
+    /// 作者为本作品/本小节明确写下且启用的写作约定。
+    public var conventions: [WritingConvention]
 
     public init(projectName: String,
                 sectionTitle: String,
@@ -92,7 +94,8 @@ public struct SelectionContext: Equatable, Sendable {
                 after: [ContextParagraph] = [],
                 fullSectionMarkdown: String? = nil,
                 materials: [RetrievedSnippet] = [],
-                attachments: [AIContextAttachment] = []) {
+                attachments: [AIContextAttachment] = [],
+                conventions: [WritingConvention] = []) {
         self.projectName = projectName
         self.sectionTitle = sectionTitle
         self.sectionSynopsis = sectionSynopsis
@@ -104,6 +107,7 @@ public struct SelectionContext: Equatable, Sendable {
         self.fullSectionMarkdown = fullSectionMarkdown
         self.materials = materials
         self.attachments = attachments
+        self.conventions = conventions
     }
 }
 
@@ -136,6 +140,14 @@ public enum ContextBuilder {
         lines.append(LF("## 当前文档：%@", pathText))
         if !context.sectionSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append(LF("小节摘要：%@", context.sectionSynopsis.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let activeConventions = context.conventions.filter { $0.isEnabled }
+        if !activeConventions.isEmpty {
+            lines.append("")
+            lines.append(L("### 写作约定（作者明确要求，优先遵守）"))
+            for convention in activeConventions {
+                lines.append("- \(convention.text)")
+            }
         }
 
         let target = context.targetText.trimmingCharacters(in: .newlines)
@@ -384,6 +396,44 @@ public enum PromptTemplates {
             parts.append(L("\n请给出改写或润色后的正文，可直接替换对应段落。"))
         case .verify:
             parts.append(L("\n请只依据「可引用材料」核对事实与出处；没有可核实的材料就明确说明，不得编造。"))
+        }
+        return parts.joined()
+    }
+
+    // MARK: - Quick delegates (原位协作条)
+
+    public static func delegateSystemPrompt(_ delegate: QuickDelegate) -> String {
+        switch delegate {
+        case .findAccumulation:
+            return baseSystemPrompt
+        case .ponder:
+            return baseSystemPrompt + L("\n\n当前任务：陪作者推敲「目标段落」。指出其中缺的一步推理、另一种可能的解释或一个反例，供作者自己判断。不要改写或续写正文，不要输出 JSON，不要列提纲式的套话。")
+        case .polish:
+            return baseSystemPrompt + L("\n\n当前任务：") + AIAction.improve.instruction
+                + (L10n.language == .en ? rewriteProtocolEN : rewriteProtocolZH)
+        case .verify:
+            return baseSystemPrompt + L("\n\n当前任务：核对「目标段落」里的事实性表述。只依据上下文中「可引用材料」实际送出的片段，逐条说明支持到哪一步、哪里没有材料可支持；材料不足就直说，不得编造。不要改写原文。")
+        }
+    }
+
+    public static func delegateUserPrompt(delegate: QuickDelegate,
+                                          contextMarkdown: String,
+                                          userRequest: String? = nil) -> String {
+        let extra = userRequest?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var parts: [String] = []
+        parts.append(L("以下是当前写作上下文：\n\n") + contextMarkdown)
+        switch delegate {
+        case .findAccumulation:
+            break
+        case .ponder:
+            parts.append(L("\n请就上面的「目标段落」给出你的推敲意见。"))
+        case .polish:
+            parts.append(L("\n请按要求改写上面的「目标段落」，按约定 JSON 输出；不得引入材料之外的新事实。"))
+        case .verify:
+            parts.append(L("\n请核对「目标段落」中的事实性表述，只依据上面的「可引用材料」，注明实际送出的片段是否支持、支持到哪里。"))
+        }
+        if !extra.isEmpty {
+            parts.append(L("\n\n作者补充的要求：") + extra)
         }
         return parts.joined()
     }

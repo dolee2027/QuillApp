@@ -237,6 +237,8 @@ final class AppModel: ObservableObject {
     var projectStore: ProjectStore?
     var researchStore: ResearchStore
     private var indexService: IndexService?
+    /// 当前作品的写作支撑（候选摘录与作者约定），真源是 `写作/<书名>/support.json`。
+    @Published var support: WritingSupportFile = WritingSupportFile()
 
     var currentSessionIDs: [String] = []
     private var snapshotTakenThisSession = false
@@ -343,9 +345,6 @@ final class AppModel: ObservableObject {
         editor.onDocumentChanged = { [weak self] merged in
             self?.editorProduced(merged)
         }
-        editor.onCursorPause = { [weak self] text in
-            self?.scheduleAmbient(after: text)
-        }
         editor.onCitationClicked = { [weak self] citation in
             self?.openCitation(citation)
         }
@@ -366,9 +365,6 @@ final class AppModel: ObservableObject {
 
         noteEditor.onDocumentChanged = { [weak self] merged in
             self?.noteEditorProduced(merged)
-        }
-        noteEditor.onCursorPause = { [weak self] text in
-            self?.scheduleAmbient(after: text)
         }
         noteEditor.onCitationClicked = { [weak self] citation in
             self?.openCitation(citation)
@@ -664,6 +660,7 @@ final class AppModel: ObservableObject {
     private func resetWorkState() {
         projectStore = nil
         currentProject = nil
+        support = WritingSupportFile()
         outline = []
         sectionDocs = [:]
         selectedNodeID = nil
@@ -999,6 +996,7 @@ final class AppModel: ObservableObject {
             let info = try store.readInfo()
             let loadedOutline = try store.loadOutline()
             let loadedDocs = store.loadAllDocs(outline: loadedOutline)
+            let loadedSupport = store.loadSupport()
             let docIssues = store.loadIssues
             projectStore = store
             currentProject = info
@@ -1006,6 +1004,7 @@ final class AppModel: ObservableObject {
             splitEditor.assetsDir = store.assetsDir
             outline = loadedOutline
             sectionDocs = loadedDocs
+            support = loadedSupport
             selectedNodeID = nil
             workspace = .writing
             currentSessionIDs = []
@@ -1042,6 +1041,24 @@ final class AppModel: ObservableObject {
     func reopenCurrentProject() {
         guard let id = currentProject?.id else { return }
         openProject(id: id)
+    }
+
+    // MARK: - Writing support
+
+    func saveSupport() {
+        guard let store = projectStore else { return }
+        do {
+            try store.saveSupport(support)
+        } catch {
+            statusText = LF("保存写作支撑失败：%@", error.localizedDescription)
+        }
+    }
+
+    func updateSupport(_ transform: (inout WritingSupportFile) -> Void) {
+        var next = support
+        transform(&next)
+        support = next
+        saveSupport()
     }
 
     // MARK: - Outline & Binder
@@ -1516,7 +1533,6 @@ final class AppModel: ObservableObject {
         }
         statusText = L("正在保存…")
         scheduleSave()
-        scheduleAmbient(after: editor.currentParagraphText)
     }
 
     private func splitEditorProduced(_ merged: MergedDoc) {
@@ -2825,36 +2841,13 @@ final class AppModel: ObservableObject {
 
     // MARK: - Ambient materials
 
-    private func scheduleAmbient(after paragraphText: String) {
+    /// 写作时的资料检索只由作者发起（例如原位协作条里的「找积累」或 AI 栏请求），
+    /// 不再在光标停顿后自动检索、悄悄递上提示。
+    private func clearAmbientHints() {
         ambientTask?.cancel()
-        guard workspace == .writing,
-              settings.cooperativeMode,
-              !isFocusMode,
-              settings.enableRetrieval,
-              !isStreamingAI,
-              (indexStats?.chunkCount ?? 0) > 0,
-              !currentSessionIDs.isEmpty else {
-            if materialHintCount != 0 { materialHintCount = 0 }
-            if !ambientResults.isEmpty { ambientResults = [] }
-            return
-        }
-        let text = paragraphText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count >= 8 else { return }
-        ambientTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            if Task.isCancelled { return }
-            guard let self else { return }
-            let results = await self.searchMaterials(for: text, limit: 3)
-            if Task.isCancelled { return }
-            let filtered = results.filter { snippet in
-                if let cosine = snippet.cosine {
-                    return cosine >= HybridSearch.ambientMinCosine || snippet.score >= 0.6
-                }
-                return true
-            }
-            self.ambientResults = filtered
-            self.materialHintCount = filtered.count
-        }
+        ambientTask = nil
+        if materialHintCount != 0 { materialHintCount = 0 }
+        if !ambientResults.isEmpty { ambientResults = [] }
     }
 
     func toggleRetrieval() {
@@ -2862,9 +2855,7 @@ final class AppModel: ObservableObject {
         s.enableRetrieval.toggle()
         applySettings(s)
         if !s.enableRetrieval {
-            ambientTask?.cancel()
-            ambientResults = []
-            materialHintCount = 0
+            clearAmbientHints()
             showMaterialsExpanded = false
         }
     }
@@ -2874,8 +2865,7 @@ final class AppModel: ObservableObject {
         s.cooperativeMode.toggle()
         applySettings(s)
         if !s.cooperativeMode {
-            ambientTask?.cancel()
-            materialHintCount = 0
+            clearAmbientHints()
         }
     }
 
@@ -2970,10 +2960,13 @@ final class AppModel: ObservableObject {
     }
 
     func buildRequestContext(action: AIAction,
-                                     userText: String,
-                                     targetRange: NSRange,
-                                     attachments: [AIContextAttachment],
-                                     includeAutoContext: Bool) async -> (contextMarkdown: String, targetText: String) {
+                             userText: String,
+                             targetRange: NSRange,
+                             attachments: [AIContextAttachment],
+                             includeAutoContext: Bool,
+                             delegate: QuickDelegate? = nil) async -> (contextMarkdown: String, targetText: String, manifest: SentContextManifest) {
+        let policy = delegate.map { DelegatePolicy.policy(for: $0) }
+        let includesNeighbors = policy?.includesNeighbors ?? true
         let fallback: MergedDoc
         if isNoteWorkspace {
             let doc = noteDraft?.doc ?? RichDoc.fromPlainText(noteDraft?.bodyText ?? "")
@@ -2998,13 +2991,13 @@ final class AppModel: ObservableObject {
                 let endLocation = targetRange.length > 0 ? targetRange.location + targetRange.length - 1 : targetRange.location
                 let endIndex = min(max(startIndex, paragraphIndex(forUTF16: endLocation, in: merged)), paragraphs.count - 1)
                 targetTags = paragraphs[startIndex...endIndex].map { $0.paragraph.contextTag }
-                if startIndex > 0 {
+                if includesNeighbors, startIndex > 0 {
                     for i in max(0, startIndex - 2)..<startIndex {
                         let p = paragraphs[i]
                         before.append(ContextParagraph(tag: p.paragraph.contextTag, text: p.paragraph.text, style: p.paragraph.style))
                     }
                 }
-                if endIndex + 1 < paragraphs.count {
+                if includesNeighbors, endIndex + 1 < paragraphs.count {
                     for i in (endIndex + 1)..<min(paragraphs.count, endIndex + 3) {
                         let p = paragraphs[i]
                         after.append(ContextParagraph(tag: p.paragraph.contextTag, text: p.paragraph.text, style: p.paragraph.style))
@@ -3017,7 +3010,7 @@ final class AppModel: ObservableObject {
                 }
                 sectionTitle = sectionNode?.title ?? currentSectionTitle
                 synopsis = sectionNode?.synopsis ?? ""
-                if settings.includeSectionInContext {
+                if settings.includeSectionInContext, includesNeighbors {
                     let sectionParagraphs = paragraphs.filter { $0.sectionID == sectionID }.map { $0.paragraph }
                     fullSectionMarkdown = RichDoc(paragraphs: sectionParagraphs).markdown(includeParagraphTags: false)
                 }
@@ -3031,7 +3024,15 @@ final class AppModel: ObservableObject {
             }
         }
         var materials: [RetrievedSnippet] = []
-        if settings.enableRetrieval, (indexStats?.chunkCount ?? 0) > 0 {
+        if let policy {
+            // 委托策略决定是否检索：找积累/核出处只查本机资料，推敲/改表达不检索。
+            if case .local(let limit) = policy.retrieval, (indexStats?.chunkCount ?? 0) > 0 {
+                let trimmedQuery = targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedQuery.count >= 4 {
+                    materials = await searchMaterials(for: trimmedQuery, limit: limit)
+                }
+            }
+        } else if settings.enableRetrieval, (indexStats?.chunkCount ?? 0) > 0 {
             var query = targetText
             if action == .chat {
                 query = userText + "\n" + String(targetText.prefix(300))
@@ -3041,6 +3042,7 @@ final class AppModel: ObservableObject {
                 materials = await searchMaterials(for: trimmedQuery, limit: 4)
             }
         }
+        let conventions = support.conventions(for: isNoteWorkspace ? nil : sectionID)
         let context = SelectionContext(projectName: currentProject?.name ?? L("未命名项目"),
                                        sectionTitle: sectionTitle,
                                        sectionSynopsis: synopsis,
@@ -3051,8 +3053,11 @@ final class AppModel: ObservableObject {
                                        after: after,
                                        fullSectionMarkdown: fullSectionMarkdown,
                                        materials: materials,
-                                       attachments: attachments)
-        return (ContextBuilder.build(context), targetText)
+                                       attachments: attachments,
+                                       conventions: conventions)
+        let notesByID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+        let manifest = SentContextManifest.make(materials: materials, attachments: attachments, notesByID: notesByID)
+        return (ContextBuilder.build(context), targetText, manifest)
     }
 
     func friendlyError(_ error: Error) -> String {
@@ -3096,9 +3101,14 @@ final class AppModel: ObservableObject {
                                 attachments: [AIContextItem],
                                 mode: AIInteractionMode,
                                 includeAutoContext: Bool,
-                                skill: AISkill? = nil) {
+                                skill: AISkill? = nil,
+                                delegate: QuickDelegate? = nil) {
         guard !isStreamingAI else { return }
-        withAnimation(.easeOut(duration: 0.2)) { aiPanelVisible = true }
+        // 找积累只查本机资料，不调用模型、不展开右栏。
+        if delegate == .findAccumulation { return }
+        if delegate == nil {
+            withAnimation(.easeOut(duration: 0.2)) { aiPanelVisible = true }
+        }
         if action == .skill, skill == nil {
             messages.append(AIMessage(role: .assistant, text: "", errorText: L("找不到这个技能，请重新选择技能。")))
             return
@@ -3183,11 +3193,17 @@ final class AppModel: ObservableObject {
                                                        userText: userText,
                                                        targetRange: contextRange,
                                                        attachments: resolvedAttachments,
-                                                       includeAutoContext: includeAutoContext)
+                                                       includeAutoContext: includeAutoContext,
+                                                       delegate: delegate)
             if Task.isCancelled { self.isStreamingAI = false; return }
             let system: String
             let prompt: String
-            if isPlan {
+            if let delegate {
+                system = PromptTemplates.delegateSystemPrompt(delegate)
+                prompt = PromptTemplates.delegateUserPrompt(delegate: delegate,
+                                                            contextMarkdown: built.contextMarkdown,
+                                                            userRequest: action == .chat ? userText : nil)
+            } else if isPlan {
                 system = PromptTemplates.planSystemPrompt()
                 prompt = PromptTemplates.planUserPrompt(contextMarkdown: built.contextMarkdown, userRequest: userText)
             } else if action == .skill, let skill {
@@ -3231,7 +3247,9 @@ final class AppModel: ObservableObject {
                                         revisionAtRequest: revisionAtRequest,
                                         sectionIDsAtRequest: sectionIDsAtRequest,
                                         captured: captured,
-                                        skill: skill)
+                                        skill: skill,
+                                        manifest: built.manifest,
+                                        delegate: delegate)
             } catch is CancellationError {
                 self.isStreamingAI = false
                 return
@@ -3258,7 +3276,9 @@ final class AppModel: ObservableObject {
                                     revisionAtRequest: Int,
                                     sectionIDsAtRequest: [String],
                                     captured: AICapturedTarget?,
-                                    skill: AISkill? = nil) {
+                                    skill: AISkill? = nil,
+                                    manifest: SentContextManifest,
+                                    delegate: QuickDelegate? = nil) {
         guard let idx = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[idx].isStreaming = false
         if isPlan {
@@ -3275,7 +3295,7 @@ final class AppModel: ObservableObject {
             return
         }
         if action == .skill {
-            let replacement = sanitizeAIOutput(accumulated).trimmingCharacters(in: .whitespacesAndNewlines)
+            let replacement = sanitizeAIOutput(accumulated, manifest: manifest).trimmingCharacters(in: .whitespacesAndNewlines)
             if replacement.isEmpty {
                 messages[idx].text = accumulated
                 messages[idx].errorText = L("模型返回的内容为空。")
@@ -3291,20 +3311,20 @@ final class AppModel: ObservableObject {
                                                   revision: revisionAtRequest,
                                                   sectionIDs: sectionIDsAtRequest,
                                                   titleOverride: skill?.displayName ?? L("技能"),
-                                                  skillID: skill?.id)
+                                                  skillID: skill?.id,
+                                                  manifest: manifest)
             messages[idx].text = ""
             return
         }
         if action.isRewrite {
             if let draft = SuggestionParser.parse(accumulated) {
-                let knownIDs = Set(notes.map { $0.id })
-                let replacement = SuggestionParser.sanitizeCitations(in: draft.replacement, knownNoteIDs: knownIDs).trimmingCharacters(in: .whitespacesAndNewlines)
+                let replacement = SuggestionParser.sanitizeCitations(in: draft.replacement, manifest: manifest).trimmingCharacters(in: .whitespacesAndNewlines)
                 if replacement.isEmpty {
                     messages[idx].text = accumulated
                     messages[idx].errorText = L("模型返回的改写内容为空。")
                     return
                 }
-                let used = draft.usedNoteIDs.filter { knownIDs.contains($0) }
+                let used = draft.usedNoteIDs.filter { manifest.noteIDs.contains($0) }
                 messages[idx].suggestion = Suggestion(action: action,
                                                       originalText: targetText,
                                                       replacement: replacement,
@@ -3313,14 +3333,15 @@ final class AppModel: ObservableObject {
                                                       rangeLocation: applyRange.location,
                                                       rangeLength: applyRange.length,
                                                       revision: revisionAtRequest,
-                                                      sectionIDs: sectionIDsAtRequest)
+                                                      sectionIDs: sectionIDsAtRequest,
+                                                      manifest: manifest)
                 messages[idx].text = draft.explanation.isEmpty ? L("建议已生成") : draft.explanation
             } else {
                 messages[idx].text = accumulated
                 messages[idx].errorText = L("模型没有按建议格式返回，已按普通回复显示（无法一键应用）。")
             }
         } else {
-            messages[idx].text = accumulated
+            messages[idx].text = sanitizeAIOutput(accumulated, manifest: manifest)
         }
     }
 
@@ -3359,7 +3380,8 @@ final class AppModel: ObservableObject {
                                         in: NSRange(location: suggestion.rangeLocation, length: suggestion.rangeLength),
                                         expectedRevision: suggestion.revision,
                                         originalText: suggestion.originalText,
-                                        notesByID: notesByID)
+                                        notesByID: notesByID,
+                                        citations: suggestion.manifest?.citationsByNoteID() ?? [:])
         if ok {
             suggestion.status = .accepted
             messages[idx].suggestion = suggestion

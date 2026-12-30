@@ -60,6 +60,11 @@ public enum SuggestionParser {
         }
         return result
     }
+
+    /// 按本次送出的上下文清单清洗：只有清单里实际送出的资料才允许被引用。
+    public static func sanitizeCitations(in text: String, manifest: SentContextManifest) -> String {
+        sanitizeCitations(in: text, knownNoteIDs: manifest.noteIDs)
+    }
 }
 
 public enum DiffKind: Sendable {

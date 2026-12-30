@@ -837,7 +837,10 @@ extension AppModel {
         }
     }
 
-    func sanitizeAIOutput(_ text: String) -> String {
+    func sanitizeAIOutput(_ text: String, manifest: SentContextManifest? = nil) -> String {
+        if let manifest {
+            return SuggestionParser.sanitizeCitations(in: text, manifest: manifest)
+        }
         let known = Set(notes.map { $0.id })
         return SuggestionParser.sanitizeCitations(in: text, knownNoteIDs: known)
     }
