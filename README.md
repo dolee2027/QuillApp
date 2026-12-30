@@ -1,6 +1,6 @@
 <h1 align="center">Quill</h1>
 
-<p align="center">macOS 上最顺手的本地长篇写作软件：Scrivener 式 Binder 与专注写作、资料区 RAG 递材料，再加一个会改稿的 AI 副驾驶。</p>
+<p align="center">一页纸，一支笔，AI 在侧。<br>写作，本该如此简单。</p>
 
 <p align="center">
   <a href="https://github.com/dolee2027/QuillApp/releases/latest"><img src="https://img.shields.io/github/v/release/dolee2027/QuillApp?label=release" alt="release"></a>
