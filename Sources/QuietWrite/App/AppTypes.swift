@@ -43,6 +43,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     case project
     case outline
     case research
+    case support
 
     var id: String { rawValue }
 
@@ -51,6 +52,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .project: return "项目"
         case .outline: return "大纲"
         case .research: return "资料"
+        case .support: return "支撑"
         }
     }
 

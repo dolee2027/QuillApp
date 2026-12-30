@@ -34,6 +34,8 @@ struct SidebarView: View {
                     DocumentOutlineSidebarView()
                 case .research:
                     ResearchSidebarView()
+                case .support:
+                    SupportPanelView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
