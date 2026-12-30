@@ -218,6 +218,24 @@ struct WritingSupportTests {
         }
     }
 
+    @Test func exporterNormalizesCitationLabelsAndKeepsPendingMarker() {
+        let doc = RichDoc(paragraphs: [Paragraph(id: "p1", style: .body, runs: [
+            TextRun(text: "正文"),
+            TextRun(text: "〔《旧名》〕", attrs: InlineAttrs(citation: CitationRef(noteID: "n1", label: "〔《旧名》〕"))),
+            TextRun(text: "〔待补出处〕", attrs: InlineAttrs(citation: CitationResolver.pending())),
+        ])])
+        let merged = Scrivenings.merge([("s1", doc)])
+        let bracketed = DocumentExporter.markdown(merged, title: "示例", citationLabels: ["n1": "〔《新名》〕"])
+        #expect(bracketed.contains("正文〔《新名》〕〔待补出处〕"))
+        #expect(!bracketed.contains("〔〔"))
+        let bare = DocumentExporter.markdown(merged, title: "示例", citationLabels: ["n1": "《深度工作》p.87"])
+        #expect(bare.contains("〔《深度工作》p.87〕"))
+        // 无映射时退回保存的快照标签，不重复加括号
+        let fallback = DocumentExporter.plainText(merged, title: "示例", citationLabels: [:])
+        #expect(fallback.contains("〔《旧名》〕〔待补出处〕"))
+        #expect(!fallback.contains("〔〔"))
+    }
+
     @Test func notesIndexStoresAndReturnsChunkLocator() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("qw-index-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -402,6 +402,124 @@ struct EditorTests {
         #expect(cells.count == 2)
         #expect(cells.allSatisfy { $0.ref.columns == 2 && $0.ref.rows == 1 })
     }
+
+    @Test func citationPayloadRoundTripPreservesExcerptHashLocatorAndPending() {
+        let excerpt = "那一年，我越来越不相信报表上的增长"
+        let hash = CitationExcerpt.hash(excerpt)
+        let ref = CitationRef(noteID: "n1",
+                              label: "〔《投资日记》〕",
+                              excerpt: excerpt,
+                              excerptHash: hash,
+                              locator: CitationLocator(paragraphID: "p_src", charStart: 12, charEnd: 40))
+        let doc = RichDoc(paragraphs: [
+            Paragraph(id: "p1", style: .body, runs: [
+                TextRun(text: "前半句"),
+                TextRun(text: ref.label, attrs: InlineAttrs(citation: ref)),
+                TextRun(text: "后半句"),
+            ]),
+            Paragraph(id: "p2", style: .body, runs: [
+                TextRun(text: CitationResolver.pending().label, attrs: InlineAttrs(citation: CitationResolver.pending())),
+            ]),
+        ])
+        let attributed = AttributedCodec.build(merged: Scrivenings.merge([("s1", doc)]), settings: Self.settings, theme: Self.theme)
+        let extracted = AttributedCodec.extract(from: attributed, sectionIDs: ["s1"], defaultSectionID: "s1")
+        let p1 = extracted.paragraphs[0].paragraph
+        let back = p1.citations.first
+        #expect(back?.noteID == "n1")
+        #expect(back?.excerpt == excerpt)
+        #expect(back?.excerptHash == hash)
+        #expect(back?.locator == ref.locator)
+        #expect(back?.label == ref.label)
+        #expect(p1.text == "前半句〔《投资日记》〕后半句")
+        let p2 = extracted.paragraphs[1].paragraph
+        #expect(p2.citations.first?.isPending == true)
+        #expect(p2.citations.first?.noteID == "")
+        #expect(p2.text == "〔待补出处〕")
+
+        // 渲染时可按当前资料标题统一标签，而不改动已存摘录。
+        let relabeled = AttributedCodec.build(merged: Scrivenings.merge([("s1", doc)]),
+                                              settings: Self.settings,
+                                              theme: Self.theme,
+                                              citationLabels: ["n1": "〔《新标题》〕"])
+        let after = AttributedCodec.extract(from: relabeled, sectionIDs: ["s1"], defaultSectionID: "s1").paragraphs[0].paragraph
+        #expect(after.citations.first?.label == "〔《新标题》〕")
+        #expect(after.citations.first?.excerpt == excerpt)
+        #expect(after.citations.first?.noteID == "n1")
+        #expect(after.text == "前半句〔《新标题》〕后半句")
+    }
+
+    @Test func insertCitationKeepsExcerptAndUndoesInOneStep() throws {
+        let h = makeHarness()
+        let doc = RichDoc(paragraphs: [Paragraph(id: "p1", style: .body, text: "正文结尾")])
+        h.controller.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"], settings: Self.settings, theme: Self.theme)
+        let end = ("正文结尾" as NSString).length
+        h.textView.setSelectedRange(NSRange(location: end, length: 0))
+        let note = Note(id: "n1", title: "投资日记")
+        let excerpt = "那一年，我越来越不相信报表上的增长。"
+        #expect(h.controller.insertCitation(note, excerpt: excerpt, locator: CitationLocator(paragraphID: "p_src", charStart: 3, charEnd: 20)))
+        let merged = try #require(h.controller.currentMerged())
+        let citation = try #require(merged.paragraphs[0].paragraph.citations.first)
+        #expect(citation.noteID == "n1")
+        #expect(citation.label == "〔《投资日记》〕")
+        #expect(citation.excerpt == "那一年，我越来越不相信报表上的增长。")
+        #expect(citation.excerptHash == CitationExcerpt.hash("那一年，我越来越不相信报表上的增长。"))
+        #expect(citation.locator?.paragraphID == "p_src")
+        #expect(merged.paragraphs[0].paragraph.text == "正文结尾〔《投资日记》〕")
+
+        // 单次撤销把引用一并删去
+        h.textView.undoManager?.undo()
+        let undone = try #require(h.controller.currentMerged())
+        #expect(undone.paragraphs[0].paragraph.citations.isEmpty)
+        #expect(undone.paragraphs[0].paragraph.text == "正文结尾")
+
+        // 待补出处标记
+        h.textView.setSelectedRange(NSRange(location: end, length: 0))
+        #expect(h.controller.insertPendingSourceMarker())
+        let pendingDoc = try #require(h.controller.currentMerged())
+        #expect(pendingDoc.paragraphs[0].paragraph.citations.first?.isPending == true)
+        #expect(pendingDoc.paragraphs[0].paragraph.text == "正文结尾〔待补出处〕")
+    }
+
+    @Test func updateCitationLabelPreservesExcerptAndKeepsSingleUndoHistory() throws {
+        let h = makeHarness()
+        let ref = CitationRef(noteID: "n1", label: "〔《旧名》〕", excerpt: "原文片段", excerptHash: CitationExcerpt.hash("原文片段"))
+        let doc = RichDoc(paragraphs: [Paragraph(id: "p1", style: .body, runs: [
+            TextRun(text: "前面"),
+            TextRun(text: ref.label, attrs: InlineAttrs(citation: ref)),
+        ])])
+        h.controller.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"], settings: Self.settings, theme: Self.theme)
+        #expect(h.controller.updateCitationLabel(noteID: "n1", newLabel: "〔《新名》〕"))
+        let merged = try #require(h.controller.currentMerged())
+        let citation = try #require(merged.paragraphs[0].paragraph.citations.first)
+        #expect(citation.label == "〔《新名》〕")
+        #expect(citation.excerpt == "原文片段")
+        #expect(citation.excerptHash == CitationExcerpt.hash("原文片段"))
+        #expect(merged.paragraphs[0].paragraph.text == "前面〔《新名》〕")
+        // 不相关 noteID 不触发修改
+        #expect(!h.controller.updateCitationLabel(noteID: "n2", newLabel: "〔《无关》〕"))
+    }
+
+    @Test func applySuggestionUsesProvidedCitationRefsInsteadOfGlobalNotes() throws {
+        let h = makeHarness()
+        let original = "原始段落。"
+        let doc = RichDoc(paragraphs: [Paragraph(style: .body, text: original)])
+        h.controller.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"], settings: Self.settings, theme: Self.theme)
+        let range = NSRange(location: 0, length: (original as NSString).length)
+        let excerpt = "那一年，我越来越不相信报表上的增长"
+        let sent = CitationRef(noteID: "n1", label: "〔《投资日记》〕", excerpt: excerpt, excerptHash: CitationExcerpt.hash(excerpt))
+        let ok = h.controller.applySuggestion(replacement: "改写后的段落，见{{cite:n1}}。",
+                                              in: range,
+                                              expectedRevision: h.controller.docRevision,
+                                              originalText: original,
+                                              notesByID: ["n1": Note(id: "n1", title: "投资日记")],
+                                              citations: ["n1": sent])
+        #expect(ok)
+        let merged = try #require(h.controller.currentMerged())
+        let citation = try #require(merged.paragraphs[0].paragraph.citations.first)
+        #expect(citation.excerpt == excerpt)
+        #expect(citation.excerptHash == CitationExcerpt.hash(excerpt))
+        #expect(merged.paragraphs[0].paragraph.text == "改写后的段落，见〔《投资日记》〕。")
+    }
 }
 
 @MainActor

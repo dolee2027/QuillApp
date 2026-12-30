@@ -191,7 +191,7 @@ enum ExportController {
                                       from window: NSWindow?,
                                       onExported: @escaping (URL) -> Void) {
         if format == .pdf {
-            exportPDF(document: document, name: name, settings: settings, theme: theme, assetsDir: assetsDir, from: window, onExported: onExported)
+            exportPDF(document: document, name: name, citationLabels: citationLabels, settings: settings, theme: theme, assetsDir: assetsDir, from: window, onExported: onExported)
             return
         }
         let save = NSSavePanel()
@@ -257,6 +257,7 @@ enum ExportController {
 
     static func exportPDF(document: MergedDoc,
                           name: String,
+                          citationLabels: [String: String] = [:],
                           settings: AppSettings,
                           theme: AppTheme,
                           assetsDir: URL?,
@@ -268,7 +269,7 @@ enum ExportController {
         let completion: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = save.url else { return }
             // PDF 固定使用浅色纸面，避免深色主题导出成白底浅字。
-            let attributed = AttributedCodec.build(merged: document, settings: settings, theme: .snow, assetsDir: assetsDir)
+            let attributed = AttributedCodec.build(merged: document, settings: settings, theme: .snow, assetsDir: assetsDir, citationLabels: citationLabels)
             let printView = QWPrintView(attributed: attributed)
             let pdfData = NSMutableData()
             let op = NSPrintOperation.pdfOperation(with: printView, inside: printView.bounds, to: pdfData)
@@ -294,12 +295,13 @@ enum ExportController {
     }
 
     static func printDocument(document: MergedDoc,
+                              citationLabels: [String: String] = [:],
                               settings: AppSettings,
                               theme: AppTheme,
                               assetsDir: URL?,
                               from window: NSWindow?) {
         // 打印同样固定使用浅色纸面。
-        let attributed = AttributedCodec.build(merged: document, settings: settings, theme: .snow, assetsDir: assetsDir)
+        let attributed = AttributedCodec.build(merged: document, settings: settings, theme: .snow, assetsDir: assetsDir, citationLabels: citationLabels)
         let printView = QWPrintView(attributed: attributed)
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.paperSize = NSSize(width: 595, height: 842) // A4

@@ -22,6 +22,8 @@ extension NSAttributedString.Key {
     static let qwBold = NSAttributedString.Key("com.quietwrite.bold")
     static let qwItalic = NSAttributedString.Key("com.quietwrite.italic")
     static let qwCitationID = NSAttributedString.Key("com.quietwrite.citationID")
+    /// 完整引用（含摘录、哈希、定位提示）的 JSON 载荷；读取时优先于 `.link`。
+    static let qwCitationPayload = NSAttributedString.Key("com.quietwrite.citationPayload")
     /// Section id of the paragraph that follows a separator newline; lets the trailing empty
     /// paragraph of a Scrivenings session keep its owning section.
     static let qwNextSectionID = NSAttributedString.Key("com.quietwrite.nextSectionID")
@@ -62,6 +64,21 @@ enum AttributedCodec {
 
     static func citationURL(noteID: String) -> URL {
         URL(string: "qwnote:///\(noteID)") ?? URL(string: "qwnote:///unknown")!
+    }
+
+    /// 从一段属性里恢复引用：优先完整载荷，其次旧的 noteID 属性 / 链接。
+    static func citationRef(from attrs: [NSAttributedString.Key: Any], fallbackNoteID: String? = nil) -> CitationRef? {
+        if let data = attrs[.qwCitationPayload] as? Data,
+           let citation = try? JSONCoding.decode(CitationRef.self, from: data) {
+            return citation
+        }
+        if let cid = attrs[.qwCitationID] as? String, !cid.isEmpty {
+            return CitationRef(noteID: cid, label: "")
+        }
+        if let fallbackNoteID, !fallbackNoteID.isEmpty {
+            return CitationRef(noteID: fallbackNoteID, label: "")
+        }
+        return nil
     }
 
     static func loadImage(ref: ImageRef, assetsDir: URL?) -> NSImage? {
@@ -161,12 +178,21 @@ enum AttributedCodec {
         return attrs
     }
 
-    static func citationAttributes(style: ParagraphStyle, settings: AppSettings, theme: AppTheme, paragraphID: String, sectionID: String, noteID: String, alignment: ParagraphAlignment? = nil, list: NSTextList? = nil) -> [NSAttributedString.Key: Any] {
+    static func citationAttributes(style: ParagraphStyle, settings: AppSettings, theme: AppTheme, paragraphID: String, sectionID: String, citation: CitationRef, alignment: ParagraphAlignment? = nil, list: NSTextList? = nil) -> [NSAttributedString.Key: Any] {
         var attrs = paragraphAttributes(style: style, bold: false, italic: false, settings: settings, theme: theme, paragraphID: paragraphID, sectionID: sectionID, alignment: alignment, list: list)
         attrs[.foregroundColor] = theme.nsAccent
-        attrs[.link] = citationURL(noteID: noteID)
-        attrs[.qwCitationID] = noteID
+        if !citation.noteID.isEmpty {
+            attrs[.link] = citationURL(noteID: citation.noteID)
+        }
+        attrs[.qwCitationID] = citation.noteID
+        if let data = try? JSONCoding.encode(citation) {
+            attrs[.qwCitationPayload] = data
+        }
         return attrs
+    }
+
+    static func citationAttributes(style: ParagraphStyle, settings: AppSettings, theme: AppTheme, paragraphID: String, sectionID: String, noteID: String, alignment: ParagraphAlignment? = nil, list: NSTextList? = nil) -> [NSAttributedString.Key: Any] {
+        citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraphID, sectionID: sectionID, citation: CitationRef(noteID: noteID, label: ""), alignment: alignment, list: list)
     }
 
     static func typingAttributes(style: ParagraphStyle, sectionID: String, settings: AppSettings, theme: AppTheme, paragraphID: String? = nil, alignment: ParagraphAlignment? = nil, list: NSTextList? = nil) -> [NSAttributedString.Key: Any] {
@@ -255,7 +281,7 @@ enum AttributedCodec {
                 if runs.isEmpty { runs = [TextRun(text: "")] }
                 let paragraph = Paragraph(style: .body, runs: runs, alignment: alignment)
                 let cellString = NSMutableAttributedString()
-                appendRuns(paragraph.runs, paragraph: paragraph, baseAttrs: attrs, style: .body, size: size, settings: settings, theme: theme, sectionID: sectionID, into: cellString)
+                appendRuns(paragraph.runs, paragraph: paragraph, baseAttrs: attrs, style: .body, size: size, settings: settings, theme: theme, sectionID: sectionID, into: cellString, citationLabels: [:] as [String: String])
                 cellString.append(NSAttributedString(string: "\n", attributes: attrs))
                 result.append(cellString)
             }
@@ -265,11 +291,12 @@ enum AttributedCodec {
 
     // MARK: - Build from canonical model
 
-    private static func appendRuns(_ runs: [TextRun], paragraph: Paragraph, baseAttrs: [NSAttributedString.Key: Any], style: ParagraphStyle, size: CGFloat, settings: AppSettings, theme: AppTheme, sectionID: String, into result: NSMutableAttributedString) {
+    private static func appendRuns(_ runs: [TextRun], paragraph: Paragraph, baseAttrs: [NSAttributedString.Key: Any], style: ParagraphStyle, size: CGFloat, settings: AppSettings, theme: AppTheme, sectionID: String, into result: NSMutableAttributedString, citationLabels: [String: String] = [:]) {
         for run in runs {
             if let citation = run.attrs?.citation {
-                let label = run.text.isEmpty ? citation.label : run.text
-                var attrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraph.id, sectionID: sectionID, noteID: citation.noteID, alignment: paragraph.alignment)
+                let fallback = run.text.isEmpty ? citation.label : run.text
+                let label = citation.noteID.isEmpty ? fallback : (citationLabels[citation.noteID].flatMap { $0.isEmpty ? nil : $0 } ?? fallback)
+                var attrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraph.id, sectionID: sectionID, citation: citation, alignment: paragraph.alignment)
                 attrs[.font] = FontLibrary.font(name: settings.fontName, size: size, bold: style.isHeading, italic: false)
                 if let ps = baseAttrs[.paragraphStyle] { attrs[.paragraphStyle] = ps }
                 result.append(NSAttributedString(string: label, attributes: attrs))
@@ -291,7 +318,7 @@ enum AttributedCodec {
         }
     }
 
-    static func build(merged: MergedDoc, settings: AppSettings, theme: AppTheme, assetsDir: URL? = nil, volumeLabels: [String: String] = [:], maxColumnWidth: CGFloat? = nil) -> NSAttributedString {
+    static func build(merged: MergedDoc, settings: AppSettings, theme: AppTheme, assetsDir: URL? = nil, volumeLabels: [String: String] = [:], maxColumnWidth: CGFloat? = nil, citationLabels: [String: String] = [:]) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let paragraphs = merged.paragraphs
         let typo = EditorTypography(settings: settings)
@@ -350,12 +377,12 @@ enum AttributedCodec {
                 }
                 baseAttrs = tableCellAttributes(cell: cell, table: table, settings: settings, theme: theme, paragraphID: paragraph.id, sectionID: item.sectionID, alignment: paragraph.alignment)
                 let size = max(13, typo.fontSize(for: .body) - 1)
-                appendRuns(paragraph.runs, paragraph: paragraph, baseAttrs: baseAttrs, style: .body, size: size, settings: settings, theme: theme, sectionID: item.sectionID, into: result)
+                appendRuns(paragraph.runs, paragraph: paragraph, baseAttrs: baseAttrs, style: .body, size: size, settings: settings, theme: theme, sectionID: item.sectionID, into: result, citationLabels: citationLabels)
             } else {
                 baseAttrs = paragraphAttributes(style: style, bold: false, italic: false, settings: settings, theme: theme, paragraphID: paragraph.id, sectionID: item.sectionID, alignment: paragraph.alignment, list: list)
                 if isVolumeBoundary { addVolumeSpacing(to: &baseAttrs, settings: settings) }
                 let size = typo.fontSize(for: style)
-                appendRuns(paragraph.runs, paragraph: paragraph, baseAttrs: baseAttrs, style: style, size: size, settings: settings, theme: theme, sectionID: item.sectionID, into: result)
+                appendRuns(paragraph.runs, paragraph: paragraph, baseAttrs: baseAttrs, style: style, size: size, settings: settings, theme: theme, sectionID: item.sectionID, into: result, citationLabels: citationLabels)
             }
 
             if index < paragraphs.count - 1 {
@@ -493,8 +520,14 @@ enum AttributedCodec {
                         let text = rawText.contains("\u{FFFC}") ? rawText.replacingOccurrences(of: "\u{FFFC}", with: "") : rawText
                         if text.isEmpty { return }
                         let inlineAttrs: InlineAttrs?
-                        if let url = runAttrs[.link] as? URL, let noteID = AttributedCodec.noteID(from: url) {
+                        if let payload = runAttrs[.qwCitationPayload] as? Data,
+                           var citation = try? JSONCoding.decode(CitationRef.self, from: payload) {
+                            if !text.isEmpty { citation.label = text }
+                            inlineAttrs = InlineAttrs(citation: citation)
+                        } else if let url = runAttrs[.link] as? URL, let noteID = AttributedCodec.noteID(from: url) {
                             inlineAttrs = InlineAttrs(citation: CitationRef(noteID: noteID, label: text))
+                        } else if let cid = runAttrs[.qwCitationID] as? String, !cid.isEmpty {
+                            inlineAttrs = InlineAttrs(citation: CitationRef(noteID: cid, label: text))
                         } else {
                             let bold = AttributedCodec.bool(runAttrs[.qwBold])
                             let italic = AttributedCodec.bool(runAttrs[.qwItalic])
@@ -632,8 +665,22 @@ enum AttributedCodec {
         }
         var updates: [(NSRange, [NSAttributedString.Key: Any])] = []
         storage.enumerateAttributes(in: paraRange, options: []) { attrs, subRange, _ in
-            if let noteID = attrs[.qwCitationID] as? String {
-                var citationAttrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraphID, sectionID: sectionID, noteID: noteID, alignment: alignment, list: list)
+            if let noteID = attrs[.qwCitationID] as? String, attrs[.qwCitationPayload] != nil || attrs[.link] != nil || !noteID.isEmpty {
+                let citation: CitationRef
+                if let data = attrs[.qwCitationPayload] as? Data,
+                   let decoded = try? JSONCoding.decode(CitationRef.self, from: data) {
+                    citation = decoded
+                } else {
+                    citation = CitationRef(noteID: noteID, label: "")
+                }
+                var citationAttrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraphID, sectionID: sectionID, citation: citation, alignment: alignment, list: list)
+                if let link = attrs[.link] { citationAttrs[.link] = link } else { citationAttrs.removeValue(forKey: .link) }
+                citationAttrs[.font] = FontLibrary.font(name: settings.fontName, size: size, bold: style.isHeading, italic: false)
+                updates.append((subRange, citationAttrs))
+                return
+            }
+            if attrs[.qwCitationPayload] != nil {
+                var citationAttrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraphID, sectionID: sectionID, citation: CitationRef(noteID: (attrs[.qwCitationID] as? String) ?? "", label: ""), alignment: alignment, list: list)
                 citationAttrs[.font] = FontLibrary.font(name: settings.fontName, size: size, bold: style.isHeading, italic: false)
                 updates.append((subRange, citationAttrs))
                 return
@@ -678,7 +725,7 @@ enum AttributedCodec {
         let typo = EditorTypography(settings: settings)
         var updates: [(range: NSRange, bold: Bool, italic: Bool, style: ParagraphStyle, alignment: ParagraphAlignment?, preserved: NSParagraphStyle?, fontSize: CGFloat?, list: NSTextList?)] = []
         storage.enumerateAttributes(in: range, options: []) { attrs, subRange, _ in
-            if attrs[.qwCitationID] != nil { return }
+            if attrs[.qwCitationID] != nil || attrs[.qwCitationPayload] != nil { return }
             if attrs[.attachment] != nil { return }
             let existingBold = bool(attrs[.qwBold])
             let existingItalic = bool(attrs[.qwItalic])
@@ -830,17 +877,26 @@ enum AttributedCodec {
 
     // MARK: - Suggestion replacement
 
-    static func replacementAttributedString(text: String, style: ParagraphStyle, sectionID: String, settings: AppSettings, theme: AppTheme, notesByID: [String: Note]) -> NSAttributedString {
+    static func replacementAttributedString(text: String, style: ParagraphStyle, sectionID: String, settings: AppSettings, theme: AppTheme, notesByID: [String: Note], citations: [String: CitationRef] = [:]) -> NSAttributedString {
         let lines = text.components(separatedBy: "\n")
         let typo = EditorTypography(settings: settings)
         let size = typo.fontSize(for: style)
         let result = NSMutableAttributedString()
+        func resolvedLabel(for id: String) -> String {
+            if let c = citations[id] { return c.label }
+            if let note = notesByID[id] { return CitationResolver.displayLabel(for: note) }
+            return ""
+        }
         for (index, line) in lines.enumerated() {
             let paragraphID = IDGen.new("p")
-            let segments = CitationMarkup.segments(in: line) { id in notesByID[id]?.citationLabel ?? "" }
+            let segments = CitationMarkup.segments(in: line) { id in resolvedLabel(for: id) }
             for segment in segments {
                 if !segment.noteID.isEmpty, !segment.label.isEmpty {
-                    var attrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraphID, sectionID: sectionID, noteID: segment.noteID)
+                    var citation = citations[segment.noteID] ?? notesByID[segment.noteID].map {
+                        CitationRef(noteID: $0.id, label: CitationResolver.displayLabel(for: $0))
+                    } ?? CitationRef(noteID: segment.noteID, label: segment.label)
+                    citation.label = segment.label
+                    var attrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraphID, sectionID: sectionID, citation: citation)
                     attrs[.font] = FontLibrary.font(name: settings.fontName, size: size, bold: style.isHeading, italic: false)
                     result.append(NSAttributedString(string: segment.label, attributes: attrs))
                 } else if !segment.label.isEmpty {

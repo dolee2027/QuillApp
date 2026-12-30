@@ -206,7 +206,15 @@ struct EditorView: NSViewRepresentable {
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
             if let url = link as? URL, let id = AttributedCodec.noteID(from: url) {
-                controller.onCitationClicked?(id)
+                var citation = CitationRef(noteID: id, label: "")
+                if let storage = textView.textStorage, storage.length > 0 {
+                    let idx = min(max(0, charIndex), storage.length - 1)
+                    let attrs = storage.attributes(at: idx, effectiveRange: nil)
+                    if let resolved = AttributedCodec.citationRef(from: attrs, fallbackNoteID: id) {
+                        citation = resolved
+                    }
+                }
+                controller.onCitationClicked?(citation)
                 return true
             }
             return false

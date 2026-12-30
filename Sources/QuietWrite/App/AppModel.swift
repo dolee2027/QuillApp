@@ -346,8 +346,8 @@ final class AppModel: ObservableObject {
         editor.onCursorPause = { [weak self] text in
             self?.scheduleAmbient(after: text)
         }
-        editor.onCitationClicked = { [weak self] noteID in
-            self?.openNote(id: noteID)
+        editor.onCitationClicked = { [weak self] citation in
+            self?.openCitation(citation)
         }
         editor.onEscapeRequested = { [weak self] in
             self?.handleEscape() ?? false
@@ -370,8 +370,8 @@ final class AppModel: ObservableObject {
         noteEditor.onCursorPause = { [weak self] text in
             self?.scheduleAmbient(after: text)
         }
-        noteEditor.onCitationClicked = { [weak self] noteID in
-            self?.openNote(id: noteID)
+        noteEditor.onCitationClicked = { [weak self] citation in
+            self?.openCitation(citation)
         }
         noteEditor.onEscapeRequested = { [weak self] in
             self?.handleEscape() ?? false
@@ -394,8 +394,8 @@ final class AppModel: ObservableObject {
         splitEditor.onEscapeRequested = { [weak self] in
             self?.handleEscape() ?? false
         }
-        splitEditor.onCitationClicked = { [weak self] noteID in
-            self?.openNote(id: noteID)
+        splitEditor.onCitationClicked = { [weak self] citation in
+            self?.openCitation(citation)
         }
     }
 
@@ -1301,7 +1301,7 @@ final class AppModel: ObservableObject {
     var citationLabelMap: [String: String] {
         var map: [String: String] = [:]
         for note in notes {
-            map[note.id] = "《\(note.displayTitle)》"
+            map[note.id] = CitationResolver.displayLabel(for: note)
         }
         return map
     }
@@ -1432,6 +1432,7 @@ final class AppModel: ObservableObject {
         flushAllNow()
         guard canEditWritingDocument, let merged = activeEditor.currentMerged() else { return }
         ExportController.printDocument(document: merged,
+                                       citationLabels: citationLabelMap,
                                        settings: settings,
                                        theme: theme,
                                        assetsDir: activeEditor.assetsDir,
@@ -2094,6 +2095,77 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.async { [weak self] in self?.noteEditor.makeFirstResponder() }
     }
 
+    /// 点击正文里的引用：定位到资料中的摘录；来源缺失或已改动时保留快照并如实提示。
+    func openCitation(_ citation: CitationRef) {
+        if citation.isPending {
+            statusText = L("这一处还缺出处")
+            return
+        }
+        let note = notes.first(where: { $0.id == citation.noteID }) ?? researchStore.load(id: citation.noteID)
+        let resolved = CitationResolver.resolve(citation, note: note)
+        switch resolved.status {
+        case .pending:
+            statusText = L("这一处还缺出处")
+        case .missingNote:
+            if let excerpt = resolved.excerpt, !excerpt.isEmpty {
+                statusText = LF("来源已缺失，仍保留采用时的摘录：「%@」", excerpt)
+            } else {
+                statusText = L("来源已缺失")
+            }
+        case .changed:
+            if let excerpt = resolved.excerpt, !excerpt.isEmpty {
+                statusText = LF("来源已改动，未找到原摘录：「%@」", excerpt)
+            } else {
+                statusText = L("来源已改动，未找到原摘录")
+            }
+            openNote(id: citation.noteID)
+        case .located:
+            openNote(id: citation.noteID)
+            if let start = resolved.charStart, let end = resolved.charEnd, end >= start {
+                let target = NSRange(location: start, length: max(0, end - start))
+                DispatchQueue.main.async { [weak self] in
+                    self?.noteEditor.jump(toUTF16: target.location, length: target.length)
+                }
+            }
+        case .legacy:
+            openNote(id: citation.noteID)
+        }
+    }
+
+    /// 资料改名后同步所有写作小节里的引用标签（保留摘录与定位）。
+    private func syncCitationLabelsInProject(noteID: String, label: String) {
+        let openIDs = Set(currentSessionIDs)
+        if editor.textView != nil {
+            editor.updateCitationLabel(noteID: noteID, newLabel: label)
+            if let merged = editor.currentMerged(), !currentSessionIDs.isEmpty {
+                let split = Scrivenings.split(merged, sectionIDs: currentSessionIDs)
+                for (sid, doc) in split { sectionDocs[sid] = doc }
+            }
+        }
+        if isSplitView, let splitID = splitSectionID, splitEditor.textView != nil {
+            splitEditor.updateCitationLabel(noteID: noteID, newLabel: label)
+            if let merged = splitEditor.currentMerged() {
+                let split = Scrivenings.split(merged, sectionIDs: [splitID])
+                for (sid, doc) in split { sectionDocs[sid] = doc }
+            }
+        }
+        guard let store = projectStore else { return }
+        for sid in OutlineTree.sectionIDs(in: outline) where !openIDs.contains(sid) {
+            let current = sectionDocs[sid] ?? store.loadDoc(sectionID: sid)
+            guard current.citationNoteIDs().contains(noteID) else { continue }
+            let updated = current.applyingCitationLabel(noteID: noteID, label: label)
+            if updated != current {
+                sectionDocs[sid] = updated
+                try? store.saveDoc(updated, sectionID: sid)
+            }
+        }
+        for sid in openIDs {
+            if let doc = sectionDocs[sid] {
+                try? store.saveDoc(doc, sectionID: sid)
+            }
+        }
+    }
+
     /// 资料编辑器的正文变化时同步更新资料的纯文本派生并延迟保存。
     private func noteEditorProduced(_ merged: MergedDoc) {
         guard isNoteWorkspace, var draft = noteDraft else { return }
@@ -2183,6 +2255,7 @@ final class AppModel: ObservableObject {
             if let idx = notes.firstIndex(where: { $0.id == id }) { notes[idx] = saved }
             if noteDraft?.id == id { noteDraft = saved }
             scheduleReindex(note: saved)
+            syncCitationLabelsInProject(noteID: id, label: CitationResolver.displayLabel(for: saved))
             statusText = LF("已重命名为「%@」", trimmed)
         } catch {
             statusText = LF("重命名失败：%@", error.localizedDescription)
@@ -3311,10 +3384,22 @@ final class AppModel: ObservableObject {
     }
 
     func insertCitation(noteID: String) {
+        insertCitation(noteID: noteID, excerpt: nil, locator: nil)
+    }
+
+    func insertCitation(noteID: String, excerpt: String?, locator: CitationLocator?) {
         guard canEditWritingDocument else { return }
         let note = notes.first(where: { $0.id == noteID }) ?? researchStore.load(id: noteID)
         guard let note else { return }
-        if activeEditor.insertCitation(note) {
+        if activeEditor.insertCitation(note, excerpt: excerpt, locator: locator) {
+            DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
+        }
+    }
+
+    /// 在当前光标插入待补出处占位（从菜单或浮层调用）。
+    func insertPendingSourceMarker() {
+        guard canEditWritingDocument else { return }
+        if activeEditor.insertPendingSourceMarker() {
             DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
         }
     }

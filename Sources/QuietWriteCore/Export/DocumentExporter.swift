@@ -133,12 +133,18 @@ public enum DocumentExporter {
         return String(lines.joined(separator: "\n")).trimmingTrailingNewlines + "\n"
     }
 
+    private static func inlineCitationLabel(_ cite: CitationRef, citationLabels: [String: String]) -> String {
+        if !cite.noteID.isEmpty, let mapped = citationLabels[cite.noteID], !mapped.isEmpty {
+            return CitationResolver.inlineLabel(mapped)
+        }
+        return CitationResolver.inlineLabel(cite.label)
+    }
+
     private static func markdownInline(_ runs: [TextRun], citationLabels: [String: String]) -> String {
         var body = ""
         for run in runs {
             if let cite = run.attrs?.citation {
-                let label = citationLabels[cite.noteID] ?? cite.label
-                body += label.isEmpty ? "" : "〔\(label)〕"
+                body += inlineCitationLabel(cite, citationLabels: citationLabels)
             } else {
                 var piece = run.text
                 if run.attrs?.italic == true && !piece.isEmpty { piece = "*\(piece)*" }
@@ -153,8 +159,7 @@ public enum DocumentExporter {
         var lines: [String] = [""]
         for run in p.runs {
             if let cite = run.attrs?.citation {
-                let label = citationLabels[cite.noteID] ?? cite.label
-                lines[lines.count - 1] += label.isEmpty ? "" : "〔\(label)〕"
+                lines[lines.count - 1] += inlineCitationLabel(cite, citationLabels: citationLabels)
             } else {
                 let raw = run.text
                     .replacingOccurrences(of: "\r\n", with: "\n")
@@ -294,8 +299,7 @@ public enum DocumentExporter {
         var body = ""
         for run in runs {
             if let cite = run.attrs?.citation {
-                let label = citationLabels[cite.noteID] ?? cite.label
-                body += label.isEmpty ? "" : "〔\(label)〕"
+                body += inlineCitationLabel(cite, citationLabels: citationLabels)
             } else {
                 body += run.text
             }
@@ -612,8 +616,7 @@ public enum DocumentExporter {
             var italic = run.attrs?.italic == true
             var text: String
             if let cite = run.attrs?.citation {
-                let label = citationLabels[cite.noteID] ?? cite.label
-                text = label.isEmpty ? "" : "〔\(label)〕"
+                text = inlineCitationLabel(cite, citationLabels: citationLabels)
                 bold = false
                 italic = false
             } else {

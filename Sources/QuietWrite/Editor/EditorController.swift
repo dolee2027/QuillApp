@@ -55,7 +55,7 @@ final class EditorController: NSObject, ObservableObject {
 
     var onDocumentChanged: ((MergedDoc) -> Void)?
     var onCursorPause: ((String) -> Void)?
-    var onCitationClicked: ((String) -> Void)?
+    var onCitationClicked: ((CitationRef) -> Void)?
     var onEscapeRequested: (() -> Bool)?
     var onEditImage: ((ImageRef) -> Void)?
     var onAIAction: ((AIAction) -> Void)?
@@ -503,12 +503,13 @@ final class EditorController: NSObject, ObservableObject {
         requestJump(toUTF16: item.utf16Location)
     }
 
-    func jump(toUTF16 location: Int) {
+    func jump(toUTF16 location: Int, length: Int = 0) {
         guard let tv = textView else { return }
-        let length = (tv.string as NSString).length
-        let loc = min(max(0, location), length)
-        tv.setSelectedRange(NSRange(location: loc, length: 0))
-        tv.scrollRangeToVisible(NSRange(location: loc, length: 0))
+        let total = (tv.string as NSString).length
+        let loc = min(max(0, location), total)
+        let len = min(max(0, length), total - loc)
+        tv.setSelectedRange(NSRange(location: loc, length: len))
+        tv.scrollRangeToVisible(NSRange(location: loc, length: len))
         tv.window?.makeFirstResponder(tv)
         refreshDerived()
     }
@@ -516,15 +517,24 @@ final class EditorController: NSObject, ObservableObject {
     // MARK: - Citations and suggestions
 
     @discardableResult
-    func insertCitation(_ note: Note) -> Bool {
+    func insertCitation(_ note: Note, excerpt: String? = nil, locator: CitationLocator? = nil) -> Bool {
+        let label = CitationResolver.displayLabel(for: note)
+        if let excerpt, let made = CitationExcerpt.make(from: excerpt) {
+            return insertCitation(CitationRef(noteID: note.id, label: label, excerpt: made.excerpt, excerptHash: made.hash, locator: locator))
+        }
+        return insertCitation(CitationRef(noteID: note.id, label: label))
+    }
+
+    @discardableResult
+    func insertCitation(_ citation: CitationRef) -> Bool {
         guard let tv = textView, let storage = tv.textStorage else { return false }
         let sel = tv.selectedRange()
         let styleRaw = tv.typingAttributes[.qwParagraphStyle] as? String
         let style = styleRaw.flatMap { ParagraphStyle(rawValue: $0) } ?? .body
         let pid = (tv.typingAttributes[.qwParagraphID] as? String) ?? IDGen.new("p")
         let sid = (tv.typingAttributes[.qwSectionID] as? String) ?? defaultSectionID
-        let attrs = AttributedCodec.citationAttributes(style: style, settings: currentSettings, theme: currentTheme, paragraphID: pid, sectionID: sid, noteID: note.id)
-        let attrString = NSAttributedString(string: note.citationLabel, attributes: attrs)
+        let attrs = AttributedCodec.citationAttributes(style: style, settings: currentSettings, theme: currentTheme, paragraphID: pid, sectionID: sid, citation: citation)
+        let attrString = NSAttributedString(string: citation.label, attributes: attrs)
         tv.insertText(attrString, replacementRange: sel)
         tv.window?.makeFirstResponder(tv)
         // Reset typing attributes so following text is normal body text.
@@ -539,8 +549,44 @@ final class EditorController: NSObject, ObservableObject {
         return true
     }
 
+    /// 在当前光标插入「待补出处」占位，不打断写作。
     @discardableResult
-    func applySuggestion(replacement: String, in range: NSRange, expectedRevision: Int, originalText: String, notesByID: [String: Note]) -> Bool {
+    func insertPendingSourceMarker() -> Bool {
+        insertCitation(CitationResolver.pending())
+    }
+
+    /// 资料改名后，原位更新正文里指向它的引用标签（保留摘录、哈希与定位）。
+    @discardableResult
+    func updateCitationLabel(noteID: String, newLabel: String) -> Bool {
+        guard let tv = textView, let storage = tv.textStorage else { return false }
+        var matches: [(NSRange, CitationRef, [NSAttributedString.Key: Any])] = []
+        let full = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttributes(in: full, options: []) { attrs, range, _ in
+            guard let data = attrs[.qwCitationPayload] as? Data,
+                  var citation = try? JSONCoding.decode(CitationRef.self, from: data),
+                  citation.noteID == noteID else { return }
+            citation.label = newLabel
+            matches.append((range, citation, attrs))
+        }
+        guard !matches.isEmpty else { return false }
+        let undo = tv.undoManager
+        undo?.disableUndoRegistration()
+        storage.beginEditing()
+        for (range, citation, attrs) in matches.reversed() {
+            var newAttrs = attrs
+            if let data = try? JSONCoding.encode(citation) { newAttrs[.qwCitationPayload] = data }
+            newAttrs[.qwCitationID] = citation.noteID
+            storage.replaceCharacters(in: range, with: NSAttributedString(string: newLabel, attributes: newAttrs))
+        }
+        storage.endEditing()
+        undo?.enableUndoRegistration()
+        docRevision += 1
+        refreshDerived()
+        return true
+    }
+
+    @discardableResult
+    func applySuggestion(replacement: String, in range: NSRange, expectedRevision: Int, originalText: String, notesByID: [String: Note], citations: [String: CitationRef] = [:]) -> Bool {
         guard let tv = textView, let storage = tv.textStorage else { return false }
         guard docRevision == expectedRevision else { return false }
         let ns = tv.string as NSString
@@ -556,7 +602,7 @@ final class EditorController: NSObject, ObservableObject {
         }
         let trimmed = normalizeGeneratedParagraphs(replacement)
         guard !trimmed.isEmpty else { return false }
-        let attrString = AttributedCodec.replacementAttributedString(text: trimmed, style: style, sectionID: sectionID, settings: currentSettings, theme: currentTheme, notesByID: notesByID)
+        let attrString = AttributedCodec.replacementAttributedString(text: trimmed, style: style, sectionID: sectionID, settings: currentSettings, theme: currentTheme, notesByID: notesByID, citations: citations)
         tv.insertText(attrString, replacementRange: range)
         tv.window?.makeFirstResponder(tv)
         if storage.length > 0 {
@@ -587,7 +633,7 @@ final class EditorController: NSObject, ObservableObject {
     /// 把 AI 生成的文本（对话回复 / 计划步骤产出）插入到当前光标位置或替换当前选区。
     /// 生成内容按独立段落插入：若光标位于段落中间，会先另起一段，保持正文结构干净。
     @discardableResult
-    func insertGeneratedText(_ text: String, range: NSRange? = nil, notesByID: [String: Note]) -> Bool {
+    func insertGeneratedText(_ text: String, range: NSRange? = nil, notesByID: [String: Note], citations: [String: CitationRef] = [:]) -> Bool {
         guard let tv = textView, let storage = tv.textStorage else { return false }
         let trimmed = normalizeGeneratedParagraphs(text)
         guard !trimmed.isEmpty else { return false }
@@ -618,7 +664,7 @@ final class EditorController: NSObject, ObservableObject {
                 insertion += "\n"
             }
         }
-        let attrString = AttributedCodec.replacementAttributedString(text: insertion, style: style, sectionID: sectionID, settings: currentSettings, theme: currentTheme, notesByID: notesByID)
+        let attrString = AttributedCodec.replacementAttributedString(text: insertion, style: style, sectionID: sectionID, settings: currentSettings, theme: currentTheme, notesByID: notesByID, citations: citations)
         tv.insertText(attrString, replacementRange: target)
         tv.window?.makeFirstResponder(tv)
         if storage.length > 0 {

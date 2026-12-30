@@ -163,6 +163,11 @@ struct QuietWriteCommands: Commands {
                 model.activeEditor.textView?.toggleQuoteParagraph()
             }
             .keyboardShortcut("q", modifiers: [.command, .option])
+            Button(L("插入待补出处")) {
+                model.insertPendingSourceMarker()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+            .disabled(!model.canEditWritingDocument)
             Menu(L("列表样式")) {
                 Button(L("无（正文）")) { applyStyle(.body) }
                 Divider()

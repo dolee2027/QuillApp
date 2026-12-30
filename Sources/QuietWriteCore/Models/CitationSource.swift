@@ -113,6 +113,14 @@ public enum CitationResolver {
         return trimmed.hasPrefix("《") && trimmed.hasSuffix("》") && trimmed.count >= 2 ? trimmed : "《\(trimmed)》"
     }
 
+    /// 统一到「〔…〕」形式；输入已带括号则原样返回，空串返回空串。
+    public static func inlineLabel(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        if trimmed.hasPrefix("〔") && trimmed.hasSuffix("〕") && trimmed.count >= 2 { return trimmed }
+        return "〔\(trimmed)〕"
+    }
+
     public static func pending() -> CitationRef {
         CitationRef(noteID: "", label: L("〔待补出处〕"), pending: true)
     }
