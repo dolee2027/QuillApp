@@ -327,6 +327,32 @@ extension AppModel {
     /// 小节末尾已有的参考文献块（用于单小节「插入到文末」再次生成时原位更新，避免重复追加）。
     private func trailingBibliographyRange(in doc: RichDoc, expectedLines: [String]) -> Range<Int>? {
         let paras = doc.paragraphs
+        guard !paras.isEmpty else { return nil }
+        // 从末尾向前吃掉所有参考文献条目与其中的空行；多段重复的参考文献会一并清掉。
+        var start = paras.count
+        var found = false
+        while start > 0 {
+            let p = paras[start - 1]
+            let text = bibliographyParagraphText(p)
+            if text.isEmpty && p.image == nil && p.table == nil {
+                start -= 1
+                continue
+            }
+            if isGeneratedBibliographyParagraph(p) {
+                start -= 1
+                found = true
+                continue
+            }
+            break
+        }
+        if found {
+            if start > 0, paras[start - 1].style.isHeading,
+               bibliographyParagraphText(paras[start - 1]) == L("参考文献") {
+                start -= 1
+            }
+            return start..<paras.count
+        }
+        // 无编号样式的旧条目（没有 bib 段落 id 且不以 [n] 开头）：若末尾正好等于这次生成的条目，原位替换。
         var end = paras.count
         while end > 0 {
             let p = paras[end - 1]
@@ -336,22 +362,11 @@ extension AppModel {
                 break
             }
         }
-        guard end > 0 else { return nil }
-        // 若末尾正好是这次生成的同格式条目（任意样式，包括无编号样式），也视为已有参考文献。
         if !expectedLines.isEmpty, expectedLines.count <= end {
             let tail = paras[(end - expectedLines.count)..<end].map { bibliographyParagraphText($0) }
             if tail == expectedLines { return (end - expectedLines.count)..<paras.count }
         }
-        var start = end
-        while start > 0, isGeneratedBibliographyParagraph(paras[start - 1]) {
-            start -= 1
-        }
-        guard start < end else { return nil }
-        if start > 0, paras[start - 1].style.isHeading,
-           bibliographyParagraphText(paras[start - 1]) == L("参考文献") {
-            start -= 1
-        }
-        return start..<paras.count
+        return nil
     }
 
     /// 把生成结果落到正文或资料文档。

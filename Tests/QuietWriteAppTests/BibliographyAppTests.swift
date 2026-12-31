@@ -151,6 +151,9 @@ struct BibliographyAppTests {
                 Paragraph(id: "p1", runs: [TextRun(text: "正文"), marker(refID: ref.id, excerpt: "注意力是稀缺资源。")]),
                 Paragraph(id: "old1", style: .body, runs: [TextRun(text: "[1] 旧条目一")]),
                 Paragraph(id: "old2", style: .body, runs: [TextRun(text: "[2] 旧条目二")]),
+                Paragraph(id: "blank", style: .body, text: ""),
+                Paragraph(id: "dup1", style: .body, runs: [TextRun(text: "[1,3] 旧条目三")]),
+                Paragraph(id: "dup2", style: .body, runs: [TextRun(text: "[2] 旧条目四")]),
             ]),
         ]
         let plan = model.makeBibliographyPlan(for: .sections(["s1"]))
