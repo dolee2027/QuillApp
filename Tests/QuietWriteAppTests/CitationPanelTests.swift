@@ -373,49 +373,66 @@ struct CitationPanelTests {
         #expect(tv.string.contains("三[2]。"))
     }
 
-    @Test func movingOrPastingCitationKeepsLinkActive() throws {
+    @Test func dragMovingAndCopyingCitationKeepsLinkActive() throws {
         let host = makeHost()
         defer { host.cleanup() }
         let model = host.model
         let (_, sid) = try openTestProject(host)
         model.selectSection(sid)
-        let excerpt = "三十功名尘与土，八千里路云和月。"
-        model.notes = [Note(id: "n1", title: "岳飞", body: excerpt)]
-        let atom = try #require(model.ensureAtom(noteID: "n1", excerpt: excerpt, sectionID: sid))
-        let ref = try #require(model.ensureReference(atomID: atom.id))
+        model.notes = [Note(id: "n1", title: "资料", body: "甲。乙。")]
+        let a1 = try #require(model.ensureAtom(noteID: "n1", excerpt: "甲。", sectionID: sid))
+        let a2 = try #require(model.ensureAtom(noteID: "n1", excerpt: "乙。", sectionID: sid))
+        let r1 = try #require(model.ensureReference(atomID: a1.id))
+        let r2 = try #require(model.ensureReference(atomID: a2.id))
         model.sectionDocs[sid] = RichDoc(paragraphs: [
-            Paragraph(id: "p1", style: .body, runs: [
-                TextRun(text: "前文"),
-                numberedMarker(refID: ref.id, label: "[1]", noteID: "n1", excerpt: excerpt),
-                TextRun(text: "后文"),
-            ]),
+            Paragraph(id: "p1", style: .body, runs: [TextRun(text: "甲"), numberedMarker(refID: r1.id, label: "[1]", excerpt: "甲。"), TextRun(text: "。")]),
+            Paragraph(id: "p2", style: .body, runs: [TextRun(text: "乙"), numberedMarker(refID: r2.id, label: "[2]", excerpt: "乙。"), TextRun(text: "。")]),
         ])
         model.openSession(sectionIDs: [sid], selected: sid)
-        let sourceTV = makeEditorTextView()
-        model.editor.attach(textView: sourceTV, container: EditorContainerView())
-        let markerRange = (sourceTV.string as NSString).range(of: "[1]")
-        #expect(markerRange.location != NSNotFound)
-        sourceTV.setSelectedRange(markerRange)
+        let tv = makeEditorTextView()
+        tv.allowsUndo = true
+        tv.isRichText = true
+        tv.configure(settings: model.settings, theme: model.theme)
+        let coordinator = EditorView.Coordinator(controller: model.editor)
+        coordinator.lastSettings = model.settings
+        coordinator.lastTheme = model.theme
+        tv.delegate = coordinator
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 800),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = tv
+        window.makeFirstResponder(tv)
+        model.editor.attach(textView: tv, container: EditorContainerView())
+        #expect(tv.string == "甲[1]。\n乙[2]。")
 
-        // 复制 / 拖动时把引用段连同完整载荷写进富内容。
-        let sourceSegments = CompositionTextView.segments(from: sourceTV.textStorage!.attributedSubstring(from: markerRange))
-        var carried: CitationRef?
-        for segment in sourceSegments {
-            if case .citation(let citation) = segment { carried = citation }
-        }
-        let copied = try #require(carried)
-        #expect(copied.refID == ref.id)
-        #expect(copied.excerpt == excerpt)
-        #expect(copied.isNumbered)
+        // 拖动移动：把第二段连同引用一起拖到最前，编号按新顺序重排，引用载荷保留。
+        let second = (tv.string as NSString).range(of: "乙[2]。")
+        #expect(second.location != NSNotFound)
+        tv.setSelectedRange(second)
+        #expect(tv.moveSelection(toUTF16: 0))
+        #expect(tv.string.trimmingCharacters(in: .newlines) == "乙[1]。甲[2]。")
+        let merged = try #require(model.editor.currentMerged())
+        var movedCitations = merged.paragraphs.flatMap { $0.paragraph.runs }.compactMap { $0.attrs?.citation }
+        #expect(movedCitations.count == 2)
+        #expect(movedCitations[0].refID == r2.id)
+        #expect(movedCitations[1].refID == r1.id)
+        #expect(movedCitations.allSatisfy { $0.isNumbered })
 
-        let pb = NSPasteboard(name: NSPasteboard.Name("quill-citation-move-\(UUID().uuidString)"))
-        pb.clearContents()
-        let richType = try #require(sourceTV.writablePasteboardTypes.first)
-        #expect(richType.rawValue == "com.quietwrite.rich-content")
-        #expect(sourceTV.writeSelection(to: pb, type: richType))
-        #expect(sourceTV.acceptableDragTypes.contains(richType))
+        // 撤销 / 重做都保留引用链接。
+        tv.undoManager?.undo()
+        #expect(tv.string == "甲[1]。\n乙[2]。")
+        tv.undoManager?.redo()
+        #expect(tv.string.trimmingCharacters(in: .newlines) == "乙[1]。甲[2]。")
+        movedCitations = (try #require(model.editor.currentMerged()))
+            .paragraphs.flatMap { $0.paragraph.runs }.compactMap { $0.attrs?.citation }
+        #expect(movedCitations.count == 2)
+        #expect(movedCitations.allSatisfy { $0.isNumbered })
 
-        // 粘贴到新位置（另一处/另一节）：编号仍是带链接的引用，而不是普通数字。
+        // 复制粘贴到新位置：仍带 refID 与摘录，不是普通数字。
+        let marker = (tv.string as NSString).range(of: "[1]")
+        #expect(marker.location != NSNotFound)
+        tv.setSelectedRange(marker)
+        tv.copy(nil)
         let targetController = EditorController()
         let targetTV = makeEditorTextView()
         targetController.attach(textView: targetTV, container: EditorContainerView())
@@ -423,16 +440,14 @@ struct CitationPanelTests {
         targetController.present(merged: Scrivenings.merge([(sid, targetDoc)]),
                                  sectionIDs: [sid], settings: model.settings, theme: model.theme)
         targetController.jump(toUTF16: (targetTV.string as NSString).length)
-        let readType = try #require(targetTV.readablePasteboardTypes.first)
-        #expect(readType.rawValue == "com.quietwrite.rich-content")
-        #expect(targetTV.readSelection(from: pb, type: readType))
+        targetTV.paste(nil)
         #expect(targetTV.string == "新位置：[1]")
-        let merged = try #require(targetController.currentMerged())
-        let runs = merged.paragraphs.flatMap { $0.paragraph.runs }
-        let moved = try #require(runs.compactMap { $0.attrs?.citation }.first)
-        #expect(moved.refID == ref.id)
-        #expect(moved.excerpt == excerpt)
-        #expect(moved.isNumbered)
+        let pastedRuns = (try #require(targetController.currentMerged()))
+            .paragraphs.flatMap { $0.paragraph.runs }
+        let pasted = try #require(pastedRuns.compactMap { $0.attrs?.citation }.first)
+        #expect(pasted.refID == r2.id)
+        #expect(pasted.excerpt == "乙。")
+        #expect(pasted.isNumbered)
     }
 
     @Test func noteCitationsHaveOwnScopeAndStaySeparateFromProjectCounts() throws {

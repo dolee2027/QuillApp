@@ -78,6 +78,8 @@ final class CompositionTextView: NSTextView {
 
     private var selectionPromptHost: NSHostingView<SelectionPromptView>?
     private var isTrackingMouseSelection = false
+    /// 拖动选区移动文字时，目标插入位置的视觉竖线（UTF-16 下标）。
+    private var dragTargetIndex: Int?
 
     var isEditorActive: Bool { window?.firstResponder === self }
 
@@ -116,6 +118,10 @@ final class CompositionTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         dismissSelectionPrompt()
+        if event.clickCount == 1, !hasMarkedText(), isEditable,
+           handleSelectionDragMouseDown(event) {
+            return
+        }
         let downPoint = convert(event.locationInWindow, from: nil)
         var downIndex = characterIndexForInsertion(at: downPoint)
         isTrackingMouseSelection = true
@@ -133,6 +139,170 @@ final class CompositionTextView: NSTextView {
         DispatchQueue.main.async { [weak self] in
             self?.showSelectionPrompt(range: range, forward: forward)
         }
+    }
+
+    /// 选中文字后按住选区拖动：像 Word 一样把文字移动到目标位置（保留引用载荷与样式）。
+    /// 返回 true 表示鼠标事件已由拖动逻辑处理；没有真正拖动时把光标落在点击处。
+    private func handleSelectionDragMouseDown(_ event: NSEvent) -> Bool {
+        let source = selectedRange()
+        guard source.length > 0, let window, let lm = layoutManager, let tc = textContainer, let storage = textStorage else { return false }
+        let point = convert(event.locationInWindow, from: nil)
+        let origin = textContainerOrigin
+        let containerPoint = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        let glyphIndex = lm.glyphIndex(for: containerPoint, in: tc)
+        guard storage.length > 0, lm.numberOfGlyphs > 0, glyphIndex < lm.numberOfGlyphs else { return false }
+        let glyphRect = lm.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: tc)
+        guard glyphRect.insetBy(dx: -2, dy: -2).contains(containerPoint) else { return false }
+        let charIndex = lm.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex >= source.location && charIndex < source.upperBound else { return false }
+
+        window.makeFirstResponder(self)
+        var isDragging = false
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let p = convert(next.locationInWindow, from: nil)
+            if next.type == .leftMouseDragged {
+                if !isDragging && hypot(p.x - point.x, p.y - point.y) > 4 { isDragging = true }
+                if isDragging {
+                    let target = dropTarget(at: p, source: source)
+                    if dragTargetIndex != target {
+                        dragTargetIndex = target
+                        needsDisplay = true
+                        displayIfNeeded()
+                    }
+                    autoscrollForDrag(point: p)
+                }
+            } else {
+                let finalTarget = isDragging ? dropTarget(at: p, source: source) : nil
+                dragTargetIndex = nil
+                needsDisplay = true
+                displayIfNeeded()
+                if let finalTarget {
+                    _ = moveSelection(toUTF16: finalTarget)
+                } else if !isDragging {
+                    let loc = min(max(0, charIndex), (string as NSString).length)
+                    setSelectedRange(NSRange(location: loc, length: 0))
+                }
+                return true
+            }
+        }
+        dragTargetIndex = nil
+        needsDisplay = true
+        return true
+    }
+
+    private func dropTarget(at point: NSPoint, source: NSRange) -> Int? {
+        guard bounds.insetBy(dx: -60, dy: -60).contains(point) else { return nil }
+        let ns = string as NSString
+        let index = min(max(0, characterIndexForInsertion(at: point)), ns.length)
+        // 落回原选区（含边界）不移动，避免原地“假拖动”。
+        guard index < source.location || index > source.upperBound else { return nil }
+        return index
+    }
+
+    private func autoscrollForDrag(point: NSPoint) {
+        guard let scroll = enclosingScrollView else { return }
+        let visible = visibleRect
+        var delta: CGFloat = 0
+        if point.y < visible.minY + 24 { delta = -18 } else if point.y > visible.maxY - 24 { delta = 18 }
+        guard delta != 0 else { return }
+        let clip = scroll.contentView
+        let maxY = max(0, frame.height - clip.bounds.height)
+        let newY = min(max(0, clip.bounds.origin.y + delta), maxY)
+        if abs(newY - clip.bounds.origin.y) > 0.5 {
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: newY))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// 把当前选区里的富文本（含引用载荷、样式、图片）移动到指定的 UTF-16 位置。
+    @discardableResult
+    func moveSelection(toUTF16 target: Int) -> Bool {
+        guard isEditable, let storage = textStorage else { return false }
+        let length = (string as NSString).length
+        let source = selectedRange()
+        guard source.length > 0, source.upperBound <= length else { return false }
+        let clamped = min(max(0, target), length)
+        guard clamped < source.location || clamped > source.upperBound,
+              clamped != source.location, clamped != source.upperBound else { return false }
+        let moved = storage.attributedSubstring(from: source)
+        let adjusted = clamped > source.upperBound ? clamped - source.length : clamped
+        guard adjusted != source.location else { return false }
+        let before = storage.copy() as? NSAttributedString
+        storage.beginEditing()
+        storage.deleteCharacters(in: source)
+        storage.insert(moved, at: adjusted)
+        storage.endEditing()
+        setSelectedRange(NSRange(location: adjusted, length: moved.length))
+        if adjusted < storage.length {
+            let attrs = storage.attributes(at: min(adjusted, storage.length - 1), effectiveRange: nil)
+            let style = AttributedCodec.style(from: attrs)
+            let sid = (attrs[.qwSectionID] as? String) ?? ""
+            let pid = (attrs[.qwParagraphID] as? String) ?? IDGen.new("p")
+            typingAttributes = AttributedCodec.typingAttributes(style: style, sectionID: sid,
+                                                                settings: qwSettings, theme: qwTheme,
+                                                                paragraphID: pid,
+                                                                alignment: AttributedCodec.alignment(from: attrs))
+        }
+        didChangeText()
+        if let before, let undo = undoManager {
+            let beforeSelection = source
+            let actionName = L("移动文字")
+            undo.registerUndo(withTarget: self) { target in
+                target.restoreMoveSnapshot(before, selection: beforeSelection, actionName: actionName)
+            }
+            undo.setActionName(actionName)
+        }
+        return true
+    }
+
+    private func restoreMoveSnapshot(_ snapshot: NSAttributedString, selection: NSRange, actionName: String) {
+        guard let storage = textStorage else { return }
+        let current = storage.copy() as? NSAttributedString
+        let currentSelection = selectedRange()
+        storage.beginEditing()
+        storage.setAttributedString(snapshot)
+        storage.endEditing()
+        let length = storage.length
+        let loc = min(max(0, selection.location), length)
+        let len = min(max(0, selection.length), length - loc)
+        setSelectedRange(NSRange(location: loc, length: len))
+        didChangeText()
+        if let current, let undo = undoManager {
+            undo.registerUndo(withTarget: self) { target in
+                target.restoreMoveSnapshot(current, selection: currentSelection, actionName: actionName)
+            }
+            undo.setActionName(actionName)
+        }
+    }
+
+    private func dropIndicatorRect(atUTF16 index: Int) -> NSRect? {
+        guard let lm = layoutManager, let tc = textContainer, let storage = textStorage else { return nil }
+        let ns = storage.string as NSString
+        let length = ns.length
+        let loc = min(max(0, index), length)
+        let origin = textContainerOrigin
+        lm.ensureLayout(for: tc)
+        if length == 0 {
+            let r = lm.extraLineFragmentRect
+            let height = min(max(r.height, 18), 64)
+            return NSRect(x: (r.height > 0 ? r.minX : 0) + origin.x,
+                          y: (r.height > 0 ? r.minY : 0) + origin.y,
+                          width: 2.5, height: height)
+        }
+        if loc >= length {
+            if ns.character(at: length - 1) == 10, lm.extraLineFragmentRect.height > 0 {
+                let r = lm.extraLineFragmentRect
+                return NSRect(x: r.minX + origin.x, y: r.minY + origin.y, width: 2.5, height: min(r.height, 64))
+            }
+            let glyph = lm.glyphIndexForCharacter(at: length - 1)
+            let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let rect = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc)
+            return NSRect(x: rect.maxX + origin.x, y: line.minY + origin.y, width: 2.5, height: line.height)
+        }
+        let glyph = lm.glyphIndexForCharacter(at: loc)
+        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let rect = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc)
+        return NSRect(x: rect.minX + origin.x, y: line.minY + origin.y, width: 2.5, height: line.height)
     }
 
     private func showSelectionPrompt(range: NSRange, forward: Bool) {
@@ -970,6 +1140,20 @@ final class CompositionTextView: NSTextView {
         }
     }
 
+    override func cut(_ sender: Any?) {
+        guard isEditable else {
+            super.cut(sender)
+            return
+        }
+        let sel = selectedRange()
+        guard sel.length > 0, textStorage != nil else {
+            super.cut(sender)
+            return
+        }
+        copy(sender)
+        insertText("", replacementRange: sel)
+    }
+
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
 
@@ -1005,48 +1189,6 @@ final class CompositionTextView: NSTextView {
         let text = NSPasteboard.general.string(forType: .string) ?? ""
         guard !text.isEmpty else { return }
         insertText(text, replacementRange: selectedRange())
-    }
-
-    // MARK: - Pasteboard helpers (also used by drag / cut / paste)
-
-    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        var types = super.writablePasteboardTypes
-        if !types.contains(.qwRichContent) { types.insert(.qwRichContent, at: 0) }
-        return types
-    }
-
-    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        if type == .qwRichContent {
-            let sel = selectedRange()
-            guard sel.length > 0, let storage = textStorage else { return false }
-            let segments = Self.segments(from: storage.attributedSubstring(from: sel))
-            guard let payload = Self.archive(segments: segments) else { return false }
-            pboard.setData(payload, forType: .qwRichContent)
-            return true
-        }
-        return super.writeSelection(to: pboard, type: type)
-    }
-
-    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        var types = super.readablePasteboardTypes
-        if !types.contains(.qwRichContent) { types.insert(.qwRichContent, at: 0) }
-        return types
-    }
-
-    /// 让视图内拖动 / 跨视图拖放也接受本应用富内容，由 readSelection 还原引用载荷。
-    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
-        var types = super.acceptableDragTypes
-        if !types.contains(.qwRichContent) { types.insert(.qwRichContent, at: 0) }
-        return types
-    }
-
-    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        if type == .qwRichContent {
-            guard let data = pboard.data(forType: .qwRichContent),
-                  let segments = Self.unarchive(segmentsFrom: data), !segments.isEmpty else { return false }
-            return onPasteRichSegments?(segments) ?? false
-        }
-        return super.readSelection(from: pboard, type: type)
     }
 
     // MARK: - Pasteboard helpers
@@ -1269,6 +1411,10 @@ final class CompositionTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         drawListMarkers(in: dirtyRect)
+        if let target = dragTargetIndex, let rect = dropIndicatorRect(atUTF16: target) {
+            qwTheme.nsAccent.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 1.2, yRadius: 1.2).fill()
+        }
         guard isFocusPresentation, focusHighlight != .off, focusDimLevel > 0,
               let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return }
         let ns = storage.string as NSString
