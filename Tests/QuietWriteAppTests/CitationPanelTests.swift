@@ -226,6 +226,42 @@ struct CitationPanelTests {
         #expect(counts.pending == 1)
     }
 
+    @Test func quoteSelectedNoteTextInsertsQuoteAndNumberIntoBody() async throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let (_, sid) = try openTestProject(host)
+        let bodyTV = makeEditorTextView()
+        model.sectionDocs[sid] = RichDoc(paragraphs: [Paragraph(style: .body, text: "岳飞写过一句诗：")])
+        model.openSession(sectionIDs: [sid], selected: sid)
+        model.editor.attach(textView: bodyTV, container: EditorContainerView())
+        model.editor.jump(toUTF16: (bodyTV.string as NSString).length)
+
+        let noteDoc = RichDoc(paragraphs: [Paragraph(style: .body, text: "岳飞写过一句诗：三十功名尘与土，八千里路云和月。")])
+        model.notes = [Note(id: "n1", title: "岳飞", body: "", doc: noteDoc)]
+        let noteTV = makeEditorTextView()
+        model.noteEditor.attach(textView: noteTV, container: EditorContainerView())
+        model.openNote(id: "n1")
+        let noteString = noteTV.string as NSString
+        let poemRange = noteString.range(of: "三十功名尘与土，八千里路云和月。")
+        #expect(poemRange.location != NSNotFound)
+        model.noteEditor.jump(toUTF16: poemRange.location, length: poemRange.length)
+        #expect(model.isNoteWorkspace)
+
+        model.quoteSelectedNoteTextToBody()
+        for _ in 0..<100 where !bodyTV.string.contains("[1]") {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(model.workspace == .writing)
+        #expect(bodyTV.string.contains("岳飞写过一句诗：三十功名尘与土，八千里路云和月。[1]"))
+        let merged = try #require(model.editor.currentMerged())
+        let runs = merged.paragraphs.flatMap { $0.paragraph.runs }
+        let citation = try #require(runs.compactMap { $0.attrs?.citation }.first)
+        #expect(citation.noteID == "n1")
+        #expect(citation.excerpt == "三十功名尘与土，八千里路云和月。")
+        #expect(citation.isNumbered)
+    }
+
     @Test func noteCitationsHaveOwnScopeAndStaySeparateFromProjectCounts() throws {
         let host = makeHost()
         defer { host.cleanup() }
@@ -284,6 +320,15 @@ struct CitationPanelTests {
         model.updateCitationRulesText("")
         #expect(model.citationRuleLineCount == 0)
         #expect(model.citations.rulesText.isEmpty)
+    }
+
+    private func makeEditorTextView() -> CompositionTextView {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let textContainer = NSTextContainer(size: NSSize(width: 500, height: 10_000))
+        layout.addTextContainer(textContainer)
+        return CompositionTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 800), textContainer: textContainer)
     }
 
     private func openTestProject(_ host: TempHost) throws -> (projectID: String, sectionID: String) {

@@ -149,6 +149,83 @@ extension AppModel {
         return false
     }
 
+
+    // MARK: - Quote selected note text into body
+
+    /// 在资料里选中一段原文后，把它连同引用编号 `[n]` 插入正文：引文文字在前，编号紧随其后。
+    /// 回到离开正文前的位置插入（优先相关查询的返回位置，其次最后一次正文位置）。
+    func quoteSelectedNoteTextToBody() {
+        guard settings.enableCitation else {
+            setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
+            return
+        }
+        guard isNoteWorkspace, let sourceNoteID = currentNoteIDForCitations else {
+            setStatus(L("请先在资料里选中要引用的文字。"))
+            return
+        }
+        let sel = noteEditor.selectedRange()
+        let selected = noteEditor.text(in: sel)
+        let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sel.length > 0, !trimmed.isEmpty, let made = CitationExcerpt.make(from: trimmed) else {
+            setStatus(L("先在资料里选中要引用的文字，再插入为引用。"))
+            return
+        }
+        let quoteText = CitationExcerpt.normalize(trimmed)
+        let locator = CitationLocator(charStart: sel.location, charEnd: sel.location + sel.length)
+        let sourceTitle = citationTitle(for: sourceNoteID)
+        let related = relatedReturnContext
+        let saved = lastWritingPosition
+        let fallbackToEnd = related == nil && saved == nil
+
+        let insert: () -> Void = { [weak self] in
+            guard let self else { return }
+            guard self.workspace == .writing, self.editor.textView != nil else {
+                self.setStatus(L("请先回到正文再插入引文。"))
+                return
+            }
+            let target = self.editor
+            let total = (target.textView?.string as NSString?)?.length ?? 0
+            let current = target.selectedRange()
+            let at = fallbackToEnd ? total : min(current.location + current.length, total)
+            target.jump(toUTF16: at)
+            guard let atom = self.ensureAtom(noteID: sourceNoteID,
+                                             excerpt: made.excerpt,
+                                             locator: locator,
+                                             sectionID: self.currentWritingSectionID),
+                  let reference = self.ensureReference(atomID: atom.id) else {
+                self.setStatus(L("插入引文失败：无法建立引用。"))
+                return
+            }
+            let citation = CitationRef(noteID: sourceNoteID,
+                                       label: "[0]",
+                                       excerpt: made.excerpt,
+                                       excerptHash: made.hash,
+                                       locator: locator,
+                                       refID: reference.id)
+            guard target.insertQuote(quoteText, citation: citation) else {
+                self.setStatus(L("插入引文失败：请先回到正文。"))
+                return
+            }
+            self.setStatus(LF("已把「%@」的所选文字作为引文插入正文。", sourceTitle))
+        }
+
+        if let related {
+            relatedReturnContext = nil
+            relatedActiveHitID = nil
+            lastWritingPosition = nil
+            restoreWorkspacePosition(related, completion: insert)
+        } else if let saved {
+            lastWritingPosition = nil
+            restoreWorkspacePosition(saved, completion: insert)
+        } else {
+            returnToWriting()
+            DispatchQueue.main.async { [weak self] in
+                self?.editor.jump(toUTF16: (self?.editor.textView?.string as NSString?)?.length ?? 0)
+                insert()
+            }
+        }
+    }
+
     // MARK: - Picker
 
     /// 右键「添加出处…」或斜杠 `/引用`：打开统一选择器。项目正文与资料笔记都可以添加。

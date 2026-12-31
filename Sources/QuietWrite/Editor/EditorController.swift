@@ -81,6 +81,10 @@ final class EditorController: NSObject, ObservableObject {
     var onPickCitation: (() -> Void)? {
         didSet { wireSelectionPrompt() }
     }
+    /// 资料里把所选文字连同引用编号插入正文。
+    var onQuoteToBody: (() -> Void)? {
+        didSet { wireSelectionPrompt() }
+    }
 
     var defaultSectionID: String { currentSectionIDs.first ?? "" }
 
@@ -155,6 +159,11 @@ final class EditorController: NSObject, ObservableObject {
         textView?.onContextMenuPickCitation = onPickCitation == nil ? nil : { [weak self] in
             self?.onPickCitation?()
         }
+        let quote: (() -> Void)? = onQuoteToBody == nil ? nil : { [weak self] in
+            self?.onQuoteToBody?()
+        }
+        textView?.onSelectionPromptQuoteToBody = quote
+        textView?.onContextMenuQuoteToBody = quote
     }
 
     /// 切换工程时清空当前正文，但保留仍挂在界面上的 NSTextView：
@@ -719,6 +728,20 @@ final class EditorController: NSObject, ObservableObject {
             tv.typingAttributes = AttributedCodec.typingAttributes(style: paraStyle, sectionID: sectionID, settings: currentSettings, theme: currentTheme, paragraphID: paraID)
         }
         return true
+    }
+
+    /// 插入一段引文原文，并在其后落一个引用编号：[n] 紧跟在引文末尾。
+    @discardableResult
+    func insertQuote(_ quoteText: String, citation: CitationRef) -> Bool {
+        guard let tv = textView else { return false }
+        let attrs = tv.typingAttributes
+        let attrString = NSAttributedString(string: quoteText, attributes: attrs)
+        tv.insertText(attrString, replacementRange: tv.selectedRange())
+        let inserted = insertCitation(citation)
+        if inserted, let merged = currentMerged() {
+            applyCitationNumbers(CitationProjection.numbering(in: merged))
+        }
+        return inserted
     }
 
     /// 在当前光标插入「待补出处」占位，不打断写作。

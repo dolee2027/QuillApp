@@ -67,9 +67,12 @@ final class CompositionTextView: NSTextView {
     var onContextMenuAddSelectionToAI: (() -> Void)?
     var onContextMenuRelatedQuery: (() -> Void)?
     var onContextMenuPickCitation: (() -> Void)?
-    /// 鼠标拖选后浮签上的两个动作。`related` 为 nil 时浮签只显示「添加到对话」。
+    /// 资料里选中一段文字后：把所选原文连同引用编号插入正文。
+    var onContextMenuQuoteToBody: (() -> Void)?
+    /// 鼠标拖选后浮签上的动作。
     var onSelectionPromptAddToAI: (() -> Void)?
     var onSelectionPromptRelatedQuery: (() -> Void)?
+    var onSelectionPromptQuoteToBody: (() -> Void)?
 
     private var selectionPromptHost: NSHostingView<SelectionPromptView>?
     private var isTrackingMouseSelection = false
@@ -117,7 +120,7 @@ final class CompositionTextView: NSTextView {
         super.mouseDown(with: event)
         isTrackingMouseSelection = false
         guard let window,
-              onSelectionPromptAddToAI != nil || onSelectionPromptRelatedQuery != nil else { return }
+              onSelectionPromptAddToAI != nil || onSelectionPromptRelatedQuery != nil || onSelectionPromptQuoteToBody != nil else { return }
         let endPoint = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let moved = hypot(endPoint.x - downPoint.x, endPoint.y - downPoint.y) > 3
         let range = selectedRange()
@@ -147,6 +150,12 @@ final class CompositionTextView: NSTextView {
             self.dismissSelectionPrompt()
             self.onSelectionPromptRelatedQuery?()
         }
+        let quote: (() -> Void)? = onSelectionPromptQuoteToBody == nil ? nil : { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self)
+            self.dismissSelectionPrompt()
+            self.onSelectionPromptQuoteToBody?()
+        }
         let prompt = SelectionPromptView(
             theme: qwTheme,
             onAddToAI: { [weak self] in
@@ -155,7 +164,8 @@ final class CompositionTextView: NSTextView {
                 self.dismissSelectionPrompt()
                 self.onSelectionPromptAddToAI?()
             },
-            onRelatedQuery: related
+            onRelatedQuery: related,
+            onQuoteToBody: quote
         )
         let host = NSHostingView(rootView: prompt)
         let size = host.fittingSize
@@ -708,6 +718,13 @@ final class CompositionTextView: NSTextView {
         pickItem.isEnabled = hasText && onContextMenuPickCitation != nil && qwSettings.enableCitation
         menu.addItem(pickItem)
 
+        if hasSelection, onContextMenuQuoteToBody != nil, qwSettings.enableCitation {
+            let quoteItem = NSMenuItem(title: L("引用所选到正文"), action: #selector(qwMenuQuoteToBody(_:)), keyEquivalent: "")
+            quoteItem.target = self
+            quoteItem.isEnabled = true
+            menu.addItem(quoteItem)
+        }
+
         let aiRoot = NSMenuItem(title: L("AI 写作"), action: nil, keyEquivalent: "")
         let aiMenu = NSMenu(title: L("AI 写作"))
         for action in [AIAction.improve, .tighten, .expand, .verifySource, .continueWriting] {
@@ -831,6 +848,11 @@ final class CompositionTextView: NSTextView {
     @objc private func qwMenuPickCitation(_ sender: NSMenuItem) {
         window?.makeFirstResponder(self)
         onContextMenuPickCitation?()
+    }
+
+    @objc private func qwMenuQuoteToBody(_ sender: NSMenuItem) {
+        window?.makeFirstResponder(self)
+        onContextMenuQuoteToBody?()
     }
 
     @objc private func qwMenuAIAction(_ sender: NSMenuItem) {

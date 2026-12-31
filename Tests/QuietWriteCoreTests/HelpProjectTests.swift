@@ -107,13 +107,18 @@ struct HelpProjectTests {
         let outline = try project.loadOutline()
         let notes = try ResearchStore(layout: layout).loadAll()
         let notesByID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+        let workspace = CitationStore(layout: layout).load().workspace
+        let atomByRef = Dictionary(uniqueKeysWithValues: workspace.references.compactMap { ref in
+            workspace.atom(id: ref.atomID).map { (ref.id, $0) }
+        })
 
         var numberedMarkers = 0
         var pendingMarkers = 0
         var uniqueRefs = Set<String>()
         for sid in OutlineTree.sectionIDs(in: outline) {
-            let doc = try project.loadDoc(sectionID: sid)
+            let doc = project.loadDoc(sectionID: sid)
             for paragraph in doc.paragraphs {
+                let paragraphText = paragraph.runs.map(\.text).joined()
                 for run in paragraph.runs {
                     guard let citation = run.attrs?.citation else { continue }
                     if citation.isPending {
@@ -123,6 +128,9 @@ struct HelpProjectTests {
                     if let refID = citation.refID, !refID.isEmpty {
                         numberedMarkers += 1
                         uniqueRefs.insert(refID)
+                        // 正常写作：正文先出现被引用的原句，编号紧跟其后。
+                        let atom = try #require(atomByRef[refID])
+                        #expect(paragraphText.contains(atom.excerpt))
                     }
                     let note = try #require(notesByID[citation.noteID])
                     #expect(CitationResolver.resolve(citation, note: note).status == .located)
