@@ -80,6 +80,34 @@ final class CompositionTextView: NSTextView {
     private var isTrackingMouseSelection = false
     /// 拖动选区移动文字时，目标插入位置的视觉竖线（UTF-16 下标）。
     private var dragTargetIndex: Int?
+    /// 拖动移动文字时跟随鼠标的半透明文字虚影卡片。
+    private var dragGhostView: DragGhostView?
+
+    /// 拖动移动文字时的鼠标样式：深色圆底 + 白色四向箭头，提示当前正在搬动文字。
+    private static let dragMoveCursor: NSCursor = {
+        let size = NSSize(width: 28, height: 28)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 5
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.38)
+        shadow.set()
+        let disc = NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: 22, height: 22))
+        NSColor(calibratedRed: 0.11, green: 0.12, blue: 0.14, alpha: 0.94).setFill()
+        disc.fill()
+        let palette = NSImage.SymbolConfiguration(paletteColors: [.white])
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .bold).applying(palette)
+        if let symbol = NSImage(systemSymbolName: "arrow.up.and.down.and.arrow.left.and.right",
+                                accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+            let s = symbol.size
+            symbol.draw(in: NSRect(x: (size.width - s.width) / 2,
+                                   y: (size.height - s.height) / 2,
+                                   width: s.width, height: s.height))
+        }
+        image.unlockFocus()
+        return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
+    }()
 
     var isEditorActive: Bool { window?.firstResponder === self }
 
@@ -161,7 +189,10 @@ final class CompositionTextView: NSTextView {
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             let p = convert(next.locationInWindow, from: nil)
             if next.type == .leftMouseDragged {
-                if !isDragging && hypot(p.x - point.x, p.y - point.y) > 4 { isDragging = true }
+                if !isDragging && hypot(p.x - point.x, p.y - point.y) > 4 {
+                    isDragging = true
+                    beginDragFeedback(source: source, at: next.locationInWindow, in: window)
+                }
                 if isDragging {
                     let target = dropTarget(at: p, source: source)
                     if dragTargetIndex != target {
@@ -169,11 +200,14 @@ final class CompositionTextView: NSTextView {
                         needsDisplay = true
                         displayIfNeeded()
                     }
+                    positionDragGhost(at: next.locationInWindow, in: window)
+                    Self.dragMoveCursor.set()
                     autoscrollForDrag(point: p)
                 }
             } else {
                 let finalTarget = isDragging ? dropTarget(at: p, source: source) : nil
                 dragTargetIndex = nil
+                if isDragging { endDragFeedback() }
                 needsDisplay = true
                 displayIfNeeded()
                 if let finalTarget {
@@ -186,8 +220,99 @@ final class CompositionTextView: NSTextView {
             }
         }
         dragTargetIndex = nil
+        endDragFeedback()
         needsDisplay = true
+        displayIfNeeded()
         return true
+    }
+
+    // MARK: - Drag ghost & cursor
+
+    private func beginDragFeedback(source: NSRange, at locationInWindow: NSPoint, in window: NSWindow) {
+        endDragFeedback()
+        guard let contentView = window.contentView, let storage = textStorage else { return }
+        let substring = storage.attributedSubstring(from: source)
+        guard let snapshot = makeDragGhostSnapshot(from: substring) else { return }
+        let ghost = DragGhostView(image: snapshot.image,
+                                  size: snapshot.size,
+                                  accent: qwTheme.nsAccent,
+                                  background: qwTheme.nsEditorBackground)
+        contentView.addSubview(ghost, positioned: .above, relativeTo: nil)
+        dragGhostView = ghost
+        positionDragGhost(at: locationInWindow, in: window)
+        Self.dragMoveCursor.set()
+    }
+
+    private func positionDragGhost(at locationInWindow: NSPoint, in window: NSWindow) {
+        guard let ghost = dragGhostView, let contentView = window.contentView else { return }
+        let p = contentView.convert(locationInWindow, from: nil)
+        let size = ghost.bounds.size
+        let margin: CGFloat = 8
+        let minX = contentView.bounds.minX + margin
+        let maxX = max(minX, contentView.bounds.maxX - size.width - margin)
+        var x = p.x + 18
+        if x > maxX { x = p.x - size.width - 18 }
+        x = min(max(minX, x), maxX)
+        let minY = contentView.bounds.minY + margin
+        let maxY = max(minY, contentView.bounds.maxY - size.height - margin)
+        var y: CGFloat
+        if contentView.isFlipped {
+            y = p.y + 16
+            if y > maxY { y = p.y - size.height - 16 }
+        } else {
+            y = p.y - size.height - 16
+            if y < minY { y = p.y + 16 }
+        }
+        y = min(max(minY, y), maxY)
+        ghost.frame.origin = NSPoint(x: x, y: y)
+    }
+
+    private func endDragFeedback() {
+        dragGhostView?.removeFromSuperview()
+        dragGhostView = nil
+        if let window {
+            window.invalidateCursorRects(for: self)
+        }
+        NSCursor.arrow.set()
+    }
+
+    /// 把选中的富文本（保留字体、颜色、引用编号样式）渲染成半透明拖动虚影。
+    private func makeDragGhostSnapshot(from substring: NSAttributedString) -> (image: NSImage, size: NSSize)? {
+        guard substring.length > 0 else { return nil }
+        let maxTextWidth: CGFloat = 320
+        let maxTextHeight: CGFloat = 170
+        let drawOptions: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let measured = substring.boundingRect(with: NSSize(width: maxTextWidth, height: .greatestFiniteMagnitude),
+                                              options: drawOptions)
+        let textWidth = max(36, min(maxTextWidth, ceil(measured.width)))
+        let fullHeight = ceil(measured.height)
+        let textHeight = min(max(22, fullHeight), maxTextHeight)
+        let padX: CGFloat = 14
+        let padY: CGFloat = 11
+        let size = NSSize(width: textWidth + padX * 2, height: textHeight + padY * 2)
+        let truncated = fullHeight > maxTextHeight + 0.5
+        let image = NSImage(size: size, flipped: true) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let textRect = NSRect(x: padX, y: padY, width: textWidth, height: textHeight)
+            ctx.saveGState()
+            ctx.clip(to: textRect)
+            substring.draw(with: textRect, options: drawOptions)
+            if truncated {
+                // 长选区底部渐隐，读作“虚影”而不是生硬截断。
+                ctx.setBlendMode(.destinationOut)
+                let fade = min(34, textHeight * 0.35)
+                let colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.cgColor] as CFArray
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                    ctx.drawLinearGradient(gradient,
+                                           start: CGPoint(x: 0, y: textRect.maxY - fade),
+                                           end: CGPoint(x: 0, y: textRect.maxY),
+                                           options: [])
+                }
+            }
+            ctx.restoreGState()
+            return true
+        }
+        return (image, size)
     }
 
     private func dropTarget(at point: NSPoint, source: NSRange) -> Int? {
@@ -1664,4 +1789,38 @@ final class CompositionTextView: NSTextView {
         let rect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         return rect.offsetBy(dx: origin.x, dy: origin.y)
     }
+}
+
+/// 拖动移动文字时跟随鼠标的半透明虚影卡片：圆角纸片、轻微倾斜、柔和投影与强调色细边。
+private final class DragGhostView: NSView {
+    init(image: NSImage, size: NSSize, accent: NSColor, background: NSColor) {
+        super.init(frame: NSRect(origin: .zero, size: size))
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = background.withAlphaComponent(0.88).cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = accent.withAlphaComponent(0.32).cgColor
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.26
+        layer?.shadowRadius = 16
+        layer?.shadowOffset = CGSize(width: 0, height: -6)
+        layer?.masksToBounds = false
+        layer?.transform = CATransform3DMakeRotation(-0.022, 0, 0, 1)
+        let imageView = NSImageView(frame: bounds)
+        imageView.image = image
+        imageView.imageScaling = .scaleNone
+        imageView.isEditable = false
+        imageView.wantsLayer = true
+        imageView.layer?.backgroundColor = NSColor.clear.cgColor
+        imageView.alphaValue = 0.93
+        addSubview(imageView)
+        alphaValue = 0.96
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
