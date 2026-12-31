@@ -26,6 +26,21 @@ struct SupportUsedCitation: Identifiable, Equatable {
     let status: CitationStatus
     let label: String
     let excerpt: String
+    /// true 表示这条引用写在资料笔记里（sectionID 是资料 id）；false 表示写在项目正文小节里。
+    let isFromNote: Bool
+
+    init(citation: CitationRef, sectionID: String, sectionTitle: String, utf16Location: Int,
+         status: CitationStatus, label: String, excerpt: String, isFromNote: Bool = false) {
+        self.id = "\(sectionID)|\(utf16Location)|\(citation.noteID)|\(citation.excerptHash ?? "")"
+        self.citation = citation
+        self.sectionID = sectionID
+        self.sectionTitle = sectionTitle
+        self.utf16Location = utf16Location
+        self.status = status
+        self.label = label
+        self.excerpt = excerpt
+        self.isFromNote = isFromNote
+    }
 }
 
 /// 「支撑」面板里的一条待解决项：待补出处，或来源已改动 / 缺失的引用。
@@ -44,6 +59,20 @@ struct SupportPendingItem: Identifiable, Equatable {
     let reason: Reason
     let label: String
     let excerpt: String
+    let isFromNote: Bool
+
+    init(citation: CitationRef, sectionID: String, sectionTitle: String, utf16Location: Int,
+         reason: Reason, label: String, excerpt: String, isFromNote: Bool = false) {
+        self.id = "\(sectionID)|\(utf16Location)|\(citation.noteID)|\(citation.excerptHash ?? "")"
+        self.citation = citation
+        self.sectionID = sectionID
+        self.sectionTitle = sectionTitle
+        self.utf16Location = utf16Location
+        self.reason = reason
+        self.label = label
+        self.excerpt = excerpt
+        self.isFromNote = isFromNote
+    }
 }
 
 /// 写作支撑的派生查询、跳转与约定管理。
@@ -54,6 +83,23 @@ extension AppModel {
         let sectionTitle: String
         let utf16Location: Int
         let note: Note?
+        let isFromNote: Bool
+    }
+
+    /// 参与引用的资料文档：当前正在编辑的资料优先用草稿里的最新正文。
+    func citationNoteDocs() -> [(note: Note, doc: RichDoc)] {
+        var result: [(note: Note, doc: RichDoc)] = []
+        var seen = Set<String>()
+        if let draft = noteDraft, let doc = draft.doc {
+            result.append((draft, doc))
+            seen.insert(draft.id)
+        }
+        for note in notes where !seen.contains(note.id) {
+            guard let doc = note.doc ?? researchStore.loadRichDoc(id: note.id, project: note.project, folder: note.folder) else { continue }
+            result.append((note, doc))
+            seen.insert(note.id)
+        }
+        return result
     }
 
     private func noteForCitation(_ noteID: String) -> Note? {
@@ -80,7 +126,27 @@ extension AppModel {
                                                   sectionID: sid,
                                                   sectionTitle: title,
                                                   utf16Location: paragraphOffset + runOffset,
-                                                  note: noteForCitation(citation.noteID)))
+                                                  note: noteForCitation(citation.noteID),
+                                                  isFromNote: false))
+                    }
+                    runOffset += run.text.utf16.count
+                }
+                paragraphOffset += paragraph.utf16ContentLength + 1
+            }
+        }
+        // 资料笔记里也可以引用（资料之间互相引用），与项目正文共用同一套编号与引用仓。
+        for (note, doc) in citationNoteDocs() {
+            var paragraphOffset = 0
+            for paragraph in doc.paragraphs {
+                var runOffset = 0
+                for run in paragraph.runs {
+                    if let citation = run.attrs?.citation {
+                        result.append(RawCitation(citation: citation,
+                                                  sectionID: note.id,
+                                                  sectionTitle: note.displayTitle,
+                                                  utf16Location: paragraphOffset + runOffset,
+                                                  note: note,
+                                                  isFromNote: true))
                     }
                     runOffset += run.text.utf16.count
                 }
@@ -100,15 +166,14 @@ extension AppModel {
     var supportUsedCitations: [SupportUsedCitation] {
         rawCitations().filter { !$0.citation.isPending }.map { raw in
             let resolved = CitationResolver.resolve(raw.citation, note: raw.note)
-            let key = "\(raw.sectionID)|\(raw.utf16Location)|\(raw.citation.noteID)|\(raw.citation.excerptHash ?? "")"
-            return SupportUsedCitation(id: key,
-                                       citation: raw.citation,
+            return SupportUsedCitation(citation: raw.citation,
                                        sectionID: raw.sectionID,
                                        sectionTitle: raw.sectionTitle,
                                        utf16Location: raw.utf16Location,
                                        status: resolved.status,
                                        label: label(for: raw),
-                                       excerpt: resolved.excerpt ?? raw.citation.excerpt ?? "")
+                                       excerpt: resolved.excerpt ?? raw.citation.excerpt ?? "",
+                                       isFromNote: raw.isFromNote)
         }
     }
 
@@ -126,15 +191,14 @@ extension AppModel {
             } else {
                 return nil
             }
-            let key = "\(raw.sectionID)|\(raw.utf16Location)|\(raw.citation.noteID)|\(raw.citation.excerptHash ?? "")"
-            return SupportPendingItem(id: key,
-                                      citation: raw.citation,
+            return SupportPendingItem(citation: raw.citation,
                                       sectionID: raw.sectionID,
                                       sectionTitle: raw.sectionTitle,
                                       utf16Location: raw.utf16Location,
                                       reason: reason,
                                       label: label(for: raw),
-                                      excerpt: resolved.excerpt ?? raw.citation.excerpt ?? "")
+                                      excerpt: resolved.excerpt ?? raw.citation.excerpt ?? "",
+                                      isFromNote: raw.isFromNote)
         }
     }
 
@@ -156,6 +220,21 @@ extension AppModel {
         }
     }
 
+    /// 跳到引用所在位置：项目正文小节，或某条资料笔记里的位置。
+    func jumpToCitationLocation(sectionID: String, utf16Location: Int, isFromNote: Bool) {
+        if isFromNote {
+            if !(isNoteWorkspace && selectedNoteID == sectionID) {
+                openNote(id: sectionID)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isNoteWorkspace else { return }
+                self.noteEditor.jump(toUTF16: utf16Location, length: 0)
+            }
+            return
+        }
+        jumpToSupportLocation(sectionID: sectionID, utf16Location: utf16Location)
+    }
+
     /// 当前写作小节的节点 id（资料区返回 nil），用于把约定 / 候选归到本章。
     var currentWritingSectionID: String? {
         guard !isNoteWorkspace else { return nil }
@@ -165,7 +244,11 @@ extension AppModel {
 
     func supportSectionTitle(for sectionID: String) -> String {
         if sectionID.isEmpty { return currentSectionTitle }
-        return node(id: sectionID)?.title ?? L("未命名小节")
+        if let node = node(id: sectionID) { return node.title }
+        if let note = notes.first(where: { $0.id == sectionID }) ?? researchStore.load(id: sectionID) {
+            return note.displayTitle
+        }
+        return L("未命名小节")
     }
 
     /// 由候选摘录（或已用引用）还原完整 CitationRef；标签始终取当前资料标题。

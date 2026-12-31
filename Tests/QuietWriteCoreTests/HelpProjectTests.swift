@@ -64,7 +64,7 @@ struct HelpProjectTests {
         #expect(workspace.rules.isEmpty)
         #expect(workspace.rulesText.contains("## 引用"))
         #expect(workspace.rulesText.contains("不编造"))
-        #expect(workspace.sources.count == 4)
+        #expect(workspace.sources.count == 5)
 
         // 每个新式引用的 refID 都能在引用仓找到对应引用与原子。
         let refIDs = Set(workspace.references.map(\.id))
@@ -96,7 +96,45 @@ struct HelpProjectTests {
         #expect(!HelpProject.needsUpgrade(in: root))
     }
 
-    @Test("资料包含了引用过的所有非改动摘录，且有一条专用于演示来源改动")
+    @Test("项目正文保持 17 处编号引用、15 个唯一引用与 1 处待补，且全部能在资料里定位")
+    func projectCitationCountsAndResolution() throws {
+        let root = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let info = try HelpProject.installIfNeeded(in: root)
+        let packageURL = try #require(info.packageURL)
+        let layout = LibraryLayout(workPackage: packageURL)
+        let project = ProjectStore(layout: layout, projectID: HelpProject.projectID)
+        let outline = try project.loadOutline()
+        let notes = try ResearchStore(layout: layout).loadAll()
+        let notesByID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
+
+        var numberedMarkers = 0
+        var pendingMarkers = 0
+        var uniqueRefs = Set<String>()
+        for sid in OutlineTree.sectionIDs(in: outline) {
+            let doc = try project.loadDoc(sectionID: sid)
+            for paragraph in doc.paragraphs {
+                for run in paragraph.runs {
+                    guard let citation = run.attrs?.citation else { continue }
+                    if citation.isPending {
+                        pendingMarkers += 1
+                        continue
+                    }
+                    if let refID = citation.refID, !refID.isEmpty {
+                        numberedMarkers += 1
+                        uniqueRefs.insert(refID)
+                    }
+                    let note = try #require(notesByID[citation.noteID])
+                    #expect(CitationResolver.resolve(citation, note: note).status == .located)
+                }
+            }
+        }
+        #expect(numberedMarkers == 17)
+        #expect(uniqueRefs.count == 15)
+        #expect(pendingMarkers == 1)
+    }
+
+    @Test("帮助工程里每条引用摘录都真实存在于对应资料，且资料之间也有互相引用")
     func notesCoverCitations() throws {
         let root = try makeLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -113,12 +151,33 @@ struct HelpProjectTests {
             guard let plain = plainByID[atom.noteID] else { continue }
             if !plain.contains(atom.excerpt) { missingExcerpts.append(atom.excerpt) }
         }
-        // 只有演示「来源已改动」的那一条摘录故意不在资料里。
-        #expect(missingExcerpts.count == 1)
-        #expect(missingExcerpts.first?.contains("来源已改动") == true)
+        #expect(missingExcerpts.isEmpty)
 
-        // 改动的那条是「已选用」里可见的：它的编号仍然存在。
-        #expect(workspace.atoms.contains { $0.excerpt.contains("来源已改动") })
+        // 资料笔记内部也有编号引用，且每个编号都指向真实存在的原子与资料原文。
+        let refs = Dictionary(uniqueKeysWithValues: workspace.references.map { ($0.id, $0) })
+        let atoms = Dictionary(uniqueKeysWithValues: workspace.atoms.map { ($0.id, $0) })
+        var noteCitationCount = 0
+        for note in notes {
+            guard let doc = note.doc else { continue }
+            for paragraph in doc.paragraphs {
+                for run in paragraph.runs {
+                    guard let citation = run.attrs?.citation, let refID = citation.refID else { continue }
+                    noteCitationCount += 1
+                    let ref = try #require(refs[refID])
+                    let atom = try #require(atoms[ref.atomID])
+                    #expect(plainByID[atom.noteID]?.contains(atom.excerpt) == true)
+                    #expect(run.text == citation.label)
+                }
+            }
+        }
+        #expect(noteCitationCount >= 4)
+        // 至少两条资料本身带有引用标记（资料之间互相引用）。
+        let notesWithCitations = notes.filter { note in
+            note.doc?.paragraphs.contains { paragraph in
+                paragraph.runs.contains { $0.attrs?.citation != nil }
+            } ?? false
+        }
+        #expect(notesWithCitations.count >= 2)
     }
 
     @Test("旧版本帮助工程打开时直接升级为最新版，不重复添加")
@@ -129,7 +188,9 @@ struct HelpProjectTests {
         let packageURL = try #require(info.packageURL)
         let layout = LibraryLayout(workPackage: packageURL)
         let markerURL = layout.hiddenDir.appendingPathComponent("help-content.json")
-        // 模拟旧版本标记（例如 1），再写一条旧的候选原子，升级后应被清理。
+        // 模拟旧版本标记（例如 1），再写一条旧的候选原子与旧遗留资料，升级后应被清理。
+        let research = ResearchStore(layout: layout)
+        _ = try research.save(Note(id: "note_stale_fake", title: "旧版遗留资料", project: HelpProject.researchProjectID, folder: "", body: "旧"))
         try Data("{\"version\":1}".utf8).write(to: markerURL)
         var old = CitationStore(layout: layout).load().workspace
         old.atoms.append(CitationAtom(id: "atom_old_leftover", noteID: "x", excerpt: "旧版本残留"))
@@ -144,6 +205,7 @@ struct HelpProjectTests {
         #expect(!workspace.atoms.contains { $0.id == "atom_old_leftover" })
         #expect(workspace.rules.isEmpty)
         #expect(workspace.rulesText.contains("## 通用"))
+        #expect(!((try? research.loadAll()) ?? []).contains { $0.id == "note_stale_fake" })
 
         // 再次调用不改变任何东西。
         let before = workspace

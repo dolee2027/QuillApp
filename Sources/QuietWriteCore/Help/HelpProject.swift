@@ -20,7 +20,7 @@ public enum HelpProject {
     public static let workID = "work_help"
     public static let projectID = "proj_help"
     public static let researchProjectID = "res_help"
-    public static let contentVersion = 4
+    public static let contentVersion = 5
 
     static let noteDeepWork = "note_help_deepwork"
     static let noteAmusing = "note_help_amusing"
@@ -110,7 +110,14 @@ public enum HelpProject {
 
         let research = ResearchStore(layout: layout)
         _ = try research.createProject(name: L("帮助资料"), id: researchProjectID)
-        for note in blueprintNotes() {
+        let notes = blueprintNotes(builder: &builder)
+        let desiredNoteIDs = Set(notes.map(\.id))
+        // 重建帮助资料时清掉旧版本遗留的示例外资料，避免资料区和当前引用对不上。
+        for stale in ((try? research.loadAll()) ?? [])
+            where stale.project == researchProjectID && !desiredNoteIDs.contains(stale.id) {
+            try? research.delete(id: stale.id)
+        }
+        for note in notes {
             try research.save(note)
             if let doc = note.doc {
                 try research.saveRichDoc(doc, id: note.id, project: note.project, folder: note.folder)
@@ -148,6 +155,13 @@ public enum HelpProject {
                        publisher: L("南海出版公司"),
                        year: "2013",
                        kind: .book,
+                       confirmed: true,
+                       updatedAt: fixedDate),
+            SourceWork(id: "src_help_attention",
+                       noteIDs: [noteAttention],
+                       title: L("注意力与写作（读书笔记）"),
+                       authors: [L("作者自记")],
+                       kind: .other,
                        confirmed: true,
                        updatedAt: fixedDate),
             SourceWork(id: "src_help_web",
@@ -244,7 +258,7 @@ public enum HelpProject {
         static let web1 = "网络资料同样可以先存为资料笔记，再在正文里引用。"
         static let web2 = "网络来源在参考文献里写作 [EB/OL]，并标明站点、链接与访问日期。"
         static let web3 = "网络检索的结果每条都带来源卡片，可以先存为资料再引用。"
-        static let changed = "这条摘录曾出现在资料里，后来资料被改动，用来演示「来源已改动」。"
+        static let deep4 = "深度工作不是苦行，而是给重要的事情留出不受打扰的时间块；对写作者来说，保护注意力就是在保护观点的密度。"
     }
 
     private static func titleFor(_ id: String) -> String {
@@ -313,7 +327,7 @@ public enum HelpProject {
 
         // 第 5 节：待补、核对与参考文献
         let cAttn4 = builder.cite(noteID: noteAttention, excerpt: Quote.attn4)
-        let cChanged = builder.cite(noteID: noteDeepWork, excerpt: Quote.changed)
+        let cDeep4 = builder.cite(noteID: noteDeepWork, excerpt: Quote.deep4)
         let cPost2 = builder.cite(noteID: noteAmusing, excerpt: Quote.post2)
         let cDeep3 = builder.cite(noteID: noteDeepWork, excerpt: Quote.deep3)
 
@@ -347,7 +361,7 @@ public enum HelpProject {
 
         let research: [Paragraph] = [
             p("help_research_01", .h1, L("资料、相关查询与留作候选")),
-            p("help_research_02", .body, L("资料区按资料项目组织，每条资料分读书笔记、日常笔记与收录三类，与正文共用同一套富文本编辑。上方的几条读书笔记就是示例：它们都围绕「注意力与写作」，每一段都可能被相关查询命中。")),
+            p("help_research_02", .body, L("资料区按资料项目组织，每条资料分读书笔记、日常笔记与收录三类，与正文共用同一套富文本编辑。上方的几条读书笔记就是示例：它们都围绕「注意力与写作」，每一段都可能被相关查询命中。资料笔记里也可以像项目正文一样添加出处、互相引用：「注意力与写作（读书笔记）」和「关于这份帮助」就通过编号引用了《深度工作》《娱乐至死》《金字塔原理》的句子，点编号即可跳转核对。")),
             cited("help_research_03", L("想找某句话出自哪里、上下文怎么说，选中正文里的一段话，右键或拖选浮签选「相关查询」，或在 AI 输入区输入 /相关查询："), cAttn1, L("。")),
             p("help_research_04", .body, L("结果出现在 AI 栏：每条给出命中句和前后各一句、0–100 的相关性分数（点分数展开语义、关键词、邻近、使用信号四项因子）。「看原文」会临时打开资料并高亮命中句，按「返回正文」回到原来的小节、选区与滚动位置。")),
             cited("help_research_05", L("网络上的好句子也不必当场抄进正文，"), cWeb1, L("，它和普通资料一样能被检索、引用，并在参考文献里按网络资料排版。")),
@@ -368,9 +382,8 @@ public enum HelpProject {
         let pending: [Paragraph] = [
             p("help_pending_01", .h1, L("待补、核对与参考文献")),
             p("help_pending_02", .body, L("侧栏「引用 → 待解决」集中列出三类问题：待补出处；来源资料被改动、找不到原摘录；来源资料已缺失。下面这一句的出处还没补：")),
-            cited("help_pending_03", L("你可以在写作时先把想法记下来，"), cAttn4, L("，稍后回到这里补全。")),
-            p("help_pending_04", .body, L("下面这句的摘录在资料里已经找不到了，它不会假装还能核对，而是保留采用时的快照，并标成「来源已改动」：")),
-            cited("help_pending_05", L("（示例）"), cChanged, L("在「待解决」里可以直接定位到它。")),
+            cited("help_pending_03", L("写作时遇到一时查不到出处的句子，可以先留一个占位："), cAttn4, L("，稍后回到这里补全。")),
+            cited("help_pending_05", L("下面这条来自《深度工作》笔记的引用可以直接核对原文："), cDeep4, L("在「已选用」里既能定位到它，也能点编号看原文。")),
             cited("help_pending_06", L("另外，尼尔·波兹曼对娱乐化话语的判断也值得对照："), cPost2, L("不同观点可以并排放在正文里。")),
             cited("help_pending_07", L("这本书还反复强调一个公式："), cDeep3, L("它背后需要的其实是受保护的时间。")),
             Paragraph(id: "help_pending_08", style: .body, runs: [
@@ -414,12 +427,35 @@ public enum HelpProject {
         return RichDoc(paragraphs: items)
     }
 
-    private static func blueprintNotes() -> [Note] {
+    private static func noteCited(_ id: String, _ prefix: String, _ ref: CitationRef, _ suffix: String) -> Paragraph {
+        Paragraph(id: id, style: .body, runs: [
+            TextRun(text: prefix),
+            TextRun(text: ref.label, attrs: InlineAttrs(citation: ref)),
+            TextRun(text: suffix),
+        ])
+    }
+
+    /// 资料内部的引用按这条资料自己的阅读顺序编号（[1]、[2]…），与项目正文各自编号、共用引用仓。
+    private static func renumberNote(_ noteID: String, _ doc: RichDoc) -> RichDoc {
+        let merged = Scrivenings.merge([(noteID, doc)])
+        let numbering = CitationProjection.numbering(in: merged)
+        guard !numbering.isEmpty else { return doc }
+        let applied = CitationProjection.applying(numbering, to: merged)
+        return RichDoc(paragraphs: applied.paragraphs.map { $0.paragraph })
+    }
+
+    private static func blueprintNotes(builder: inout CitationBuilder) -> [Note] {
+        // 资料之间互相引用时复用同一段原文的原子与引用（同一条引用仓记录）。
+        let refDeep1 = builder.cite(noteID: noteDeepWork, excerpt: Quote.deep1)
+        let refPost1 = builder.cite(noteID: noteAmusing, excerpt: Quote.post1)
+        let refMinto1 = builder.cite(noteID: notePyramid, excerpt: Quote.minto1)
+        let refAttn2 = builder.cite(noteID: noteAttention, excerpt: Quote.attn2)
+
         let deepDoc = noteDoc("note_help_deepwork", L("深度工作"), [
             Quote.deep1,
             Quote.deep2,
             Quote.deep3,
-            L("深度工作不是苦行，而是给重要的事情留出不受打扰的时间块；对写作者来说，保护注意力就是在保护观点的密度。"),
+            Quote.deep4,
         ])
         let amusingDoc = noteDoc("note_help_amusing", L("娱乐至死"), [
             Quote.post1,
@@ -431,25 +467,48 @@ public enum HelpProject {
             Quote.minto2,
             L("写作前先搭结构，再填材料；每一层都要能回答上一层提出的问题。"),
         ])
-        let attentionDoc = noteDoc("note_help_attention", L("注意力与写作（读书笔记）"), [
-            Quote.attn1,
-            Quote.attn2,
-            Quote.attn3,
-            Quote.attn4,
-            Quote.attn5,
-            Quote.attn6,
-            Quote.changed.replacingOccurrences(of: L("用来演示「来源已改动」。"), with: L("（这一句只存在于资料里）。")),
-        ])
+        let attentionParagraphs: [Paragraph] = [
+            Paragraph(id: "note_help_attention_01", style: .h1, text: L("注意力与写作（读书笔记）")),
+            noteCited("note_help_attention_02",
+                      L("读《深度工作》时，我先把纽波特给深度工作下的定义抄在这里："),
+                      refDeep1,
+                      L("它解释了为什么写作需要整块时间。")),
+            Paragraph(id: "note_help_attention_03", style: .body, text: Quote.attn1),
+            Paragraph(id: "note_help_attention_04", style: .body, text: Quote.attn2),
+            Paragraph(id: "note_help_attention_05", style: .body, text: Quote.attn3),
+            Paragraph(id: "note_help_attention_06", style: .body, text: Quote.attn4),
+            Paragraph(id: "note_help_attention_07", style: .body, text: Quote.attn5),
+            Paragraph(id: "note_help_attention_08", style: .body, text: Quote.attn6),
+            noteCited("note_help_attention_09",
+                      L("读《娱乐至死》时，波兹曼提醒我们："),
+                      refPost1,
+                      L("这句话也值得贴在书桌前。")),
+            noteCited("note_help_attention_10",
+                      L("读《金字塔原理》时，结构原则同样适用于资料笔记："),
+                      refMinto1,
+                      L("先有骨架，再往里放证据。")),
+        ]
+        let attentionDoc = renumberNote(noteAttention, RichDoc(paragraphs: attentionParagraphs))
         let webDoc = noteDoc("note_help_web", L("网络资料写作示例"), [
             Quote.web1,
             Quote.web2,
             Quote.web3,
             L("保存后的网络资料会列在资料区的收录文件夹里，和普通笔记一样可检索。"),
         ])
-        let aboutDoc = noteDoc("note_help_about", L("关于这份帮助"), [
-            L("本资料项目展示 Quill 的资料区如何与写作正文配合：资料以富文本保存，可参与相关查询、引用与被选为 AI 上下文。"),
-            L("六条资料里既有真实书摘（深度工作、娱乐至死、金字塔原理），也有专门讲写作方法的笔记与网络资料示例。"),
-        ])
+        let aboutParagraphs: [Paragraph] = [
+            Paragraph(id: "note_help_about_01", style: .h1, text: L("关于这份帮助")),
+            Paragraph(id: "note_help_about_02", style: .body, text: L("本资料项目展示 Quill 的资料区如何与写作正文配合：资料以富文本保存，可参与相关查询、引用与被选为 AI 上下文。")),
+            Paragraph(id: "note_help_about_03", style: .body, text: L("六条资料里既有真实书摘（深度工作、娱乐至死、金字塔原理），也有专门讲写作方法的笔记与网络资料示例。")),
+            noteCited("note_help_about_04",
+                      L("项目正文与资料笔记共用同一套引用：例如《深度工作》的这条摘录"),
+                      refDeep1,
+                      L("在资料笔记里同样会编号，并且可以点击跳回原文。")),
+            noteCited("note_help_about_05",
+                      L("写作时留作候选的句子，也可以回到资料里继续引用："),
+                      refAttn2,
+                      L("。")),
+        ]
+        let aboutDoc = renumberNote(noteAbout, RichDoc(paragraphs: aboutParagraphs))
         return [
             Note(id: noteDeepWork, title: L("深度工作"), project: researchProjectID, folder: L("读书笔记"),
                  body: L("深度工作与注意力。"), doc: deepDoc),

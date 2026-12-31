@@ -420,6 +420,9 @@ final class AppModel: ObservableObject {
         noteEditor.onRelatedQuery = { [weak self] in
             self?.askRelatedQueryFromSelection()
         }
+        noteEditor.onPickCitation = { [weak self] in
+            self?.openCitationPicker()
+        }
 
         splitEditor.onDocumentChanged = { [weak self] merged in
             self?.splitEditorProduced(merged)
@@ -2209,6 +2212,11 @@ final class AppModel: ObservableObject {
         try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
         noteEditor.assetsDir = assets
         noteEditor.present(merged: Scrivenings.merge([(note.id, doc)]), sectionIDs: [note.id], settings: settings, theme: theme)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isNoteWorkspace, let current = self.noteEditor.currentMerged() else { return }
+            let numbering = CitationProjection.numbering(in: current)
+            if !numbering.isEmpty { self.noteEditor.applyCitationNumbers(numbering) }
+        }
         if needsDocMigration { saveNoteEditorNow() }
         reportStorageIssues(docLoadIssues)
         DispatchQueue.main.async { [weak self] in self?.noteEditor.makeFirstResponder() }
@@ -2292,7 +2300,13 @@ final class AppModel: ObservableObject {
     /// 资料编辑器的正文变化时同步更新资料的纯文本派生并延迟保存。
     private func noteEditorProduced(_ merged: MergedDoc) {
         guard isNoteWorkspace, var draft = noteDraft else { return }
-        let doc = RichDoc(paragraphs: merged.paragraphs.map { $0.paragraph })
+        // 资料里的引用和项目正文一样按阅读顺序投影成 [n]（保留引用载荷）。
+        let numbering = CitationProjection.numbering(in: merged)
+        if !numbering.isEmpty {
+            noteEditor.applyCitationNumbers(numbering)
+        }
+        let current = noteEditor.currentMerged() ?? merged
+        let doc = RichDoc(paragraphs: current.paragraphs.map { $0.paragraph })
         draft.doc = doc
         noteDraft = draft
         noteDraftDirty = true

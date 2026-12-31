@@ -42,7 +42,7 @@ struct CitationSidebarView: View {
                         Spacer(minLength: 0)
                     }
                     .foregroundColor(model.theme.secondaryText)
-                    .help(L("在项目里选中小节、卷/章或多选时按所选范围统计；在引用面板的筛选栏可切到全项目"))
+                    .help(L("在项目里选中小节、卷/章或多选时按所选范围统计；在资料里默认看当前资料；在引用面板的筛选栏可切换范围"))
                     Button {
                         model.openBibliographyDialog(scope: model.defaultBibliographyScope)
                     } label: {
@@ -394,7 +394,7 @@ struct CitationPanelView: View {
                 let items = model.filteredUsedCitations(scope: activeScope, query: needle)
                 if items.isEmpty {
                     panelEmptyState(title: needle.isEmpty ? L("这个范围里还没有引用") : L("没有匹配的引用"),
-                                    subtitle: needle.isEmpty ? L("选中正文里的句子或数字，右键「添加出处…」或输入 /引用，编号 [1] 就会落在句末。") : L("换个关键词或范围试试。"))
+                                    subtitle: needle.isEmpty ? L("选中正文或资料里的句子、数字，右键「添加出处…」或输入 /引用，编号 [1] 就会落在句末。") : L("换个关键词或范围试试。"))
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
@@ -723,7 +723,7 @@ private struct UsedCitationRow: View {
                         .font(.custom("STSongti-SC-Bold", size: 12.5))
                         .foregroundColor(model.theme.text)
                         .lineLimit(1)
-                    Text(item.sectionTitle)
+                    Text(item.isFromNote ? LF("资料 · %@", item.sectionTitle) : item.sectionTitle)
                         .font(.system(size: 10))
                         .foregroundColor(model.theme.secondaryText)
                         .padding(.horizontal, 5)
@@ -803,7 +803,7 @@ private struct PendingCitationRow: View {
                     Text(reasonTitle)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(reasonColor)
-                    Text(item.sectionTitle)
+                    Text(item.isFromNote ? LF("资料 · %@", item.sectionTitle) : item.sectionTitle)
                         .font(.system(size: 10))
                         .foregroundColor(model.theme.secondaryText)
                         .padding(.horizontal, 5)

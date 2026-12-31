@@ -46,18 +46,19 @@ enum CitationCategory: String, CaseIterable, Identifiable {
     var blurb: String {
         switch self {
         case .candidates: return L("相关查询里留作候选的句子，还没引用到正文")
-        case .used: return L("正文里已经带编号的引用，可双向跳转")
+        case .used: return L("项目正文与资料里已经带编号的引用，可双向跳转")
         case .pending: return L("待补出处，或来源已改动、缺失的引用")
         case .rules: return L("引用规则与写作约定")
         }
     }
 }
 
-/// 引用面板的范围筛选：当前小节、大纲里选中的章卷（可多选）、全项目。
+/// 引用面板的范围筛选：当前小节/当前资料、大纲里选中的章卷（可多选）、项目正文、全部资料。
 enum CitationScope: String, CaseIterable, Identifiable {
     case currentSection
     case selection
     case project
+    case allNotes
 
     var id: String { rawValue }
 }
@@ -88,10 +89,19 @@ struct CitationFolderCounts: Equatable {
 extension AppModel {
     // MARK: - Documents scan
 
-    /// 当前正文（已保存的小节文档）里出现过的引用 id。
+    /// 项目正文小节与资料笔记里出现过的引用 id。
     func usedReferenceIDsInDocuments() -> Set<String> {
         var ids = Set<String>()
         for doc in sectionDocs.values {
+            for paragraph in doc.paragraphs {
+                for run in paragraph.runs {
+                    if let refID = run.attrs?.citation?.refID, !refID.isEmpty {
+                        ids.insert(refID)
+                    }
+                }
+            }
+        }
+        for (_, doc) in citationNoteDocs() {
             for paragraph in doc.paragraphs {
                 for run in paragraph.runs {
                     if let refID = run.attrs?.citation?.refID, !refID.isEmpty {
@@ -149,6 +159,7 @@ extension AppModel {
             return
         }
         saveEditorNow()
+        if isNoteWorkspace { saveNoteEditorNow() }
         if sidebarTab != .support { selectSidebarTab(.support) }
         if citationPanelCategory == nil {
             if citationSuspendedCategory != nil {
@@ -235,10 +246,16 @@ extension AppModel {
 
     // MARK: - Scope
 
-    /// 点开侧栏「引用」页签时，范围默认跟随当前在项目里选中的内容：
-    /// 一节就是这一节，一卷/章就是整章，多选就是所选并集；没有可统计的选中内容时看全项目。
+    /// 在资料区时，当前资料的 id；用于让「当前资料」范围只统计这一条资料里的引用。
+    var currentNoteIDForCitations: String? {
+        guard isNoteWorkspace else { return nil }
+        return noteDraft?.id ?? selectedNoteID
+    }
+
     func syncCitationScopeToSelection() {
-        if workspace == .writing, !currentSessionIDs.isEmpty {
+        if isNoteWorkspace {
+            citationPanelScope = currentNoteIDForCitations == nil ? .project : .currentSection
+        } else if workspace == .writing, !currentSessionIDs.isEmpty {
             citationPanelScope = .currentSection
         } else if !citationSelectionSectionIDs().isEmpty {
             citationPanelScope = .selection
@@ -258,16 +275,26 @@ extension AppModel {
     func citationScopeTitle(_ scope: CitationScope) -> String {
         switch scope {
         case .currentSection:
-            return citationCurrentScopeTitle
+            return isNoteWorkspace ? L("当前资料") : citationCurrentScopeTitle
         case .selection:
             return citationSelectionScopeTitle
         case .project:
             return L("全项目")
+        case .allNotes:
+            return L("全部资料")
         }
     }
 
     var citationScopeChoices: [CitationScopeChoice] {
         var choices: [CitationScopeChoice] = []
+        if isNoteWorkspace {
+            if currentNoteIDForCitations != nil {
+                choices.append(CitationScopeChoice(scope: .currentSection, title: L("当前资料")))
+                choices.append(CitationScopeChoice(scope: .allNotes, title: L("全部资料")))
+            }
+            choices.append(CitationScopeChoice(scope: .project, title: L("全项目")))
+            return choices
+        }
         let currentIDs = currentSectionScopeIDs()
         if !currentIDs.isEmpty {
             choices.append(CitationScopeChoice(scope: .currentSection, title: citationCurrentScopeTitle))
@@ -281,6 +308,7 @@ extension AppModel {
     }
 
     private var citationRootSelectionIDs: [String] {
+        if isNoteWorkspace { return [] }
         if !selectedBinderNodes.isEmpty { return selectedBinderNodes }
         if let selected = selectedNodeID { return [selected] }
         return []
@@ -313,6 +341,7 @@ extension AppModel {
     }
 
     private func currentSectionScopeIDs() -> Set<String> {
+        if let noteID = currentNoteIDForCitations { return [noteID] }
         if !currentSessionIDs.isEmpty { return Set(currentSessionIDs) }
         if let sid = currentWritingSectionID { return [sid] }
         return []
@@ -331,10 +360,10 @@ extension AppModel {
         return Set(ids)
     }
 
-    /// 返回 nil 表示全项目。空集合表示当前范围没有小节。
+    /// 返回 nil 表示不按小节 id 限制（全项目正文或全部资料由引用所属位置区分）。
     func citationScopeSectionIDs(_ scope: CitationScope) -> Set<String>? {
         switch scope {
-        case .project:
+        case .project, .allNotes:
             return nil
         case .currentSection:
             return currentSectionScopeIDs()
@@ -345,14 +374,35 @@ extension AppModel {
         }
     }
 
+    private func citationItemInScope(sectionID: String, isFromNote: Bool, scope: CitationScope) -> Bool {
+        switch scope {
+        case .project:
+            return !isFromNote
+        case .allNotes:
+            return isFromNote
+        case .currentSection, .selection:
+            guard let scopeIDs = citationScopeSectionIDs(scope) else { return true }
+            return scopeIDs.contains(sectionID)
+        }
+    }
+
     // MARK: - Filtered lists
 
     func filteredCandidateAtoms(scope: CitationScope, query: String) -> [CitationAtom] {
         let scopeIDs = citationScopeSectionIDs(scope)
+        let noteIDs = Set(citationNoteDocs().map { $0.note.id })
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return candidateAtomsInWarehouse.filter { atom in
-            if let scopeIDs {
-                guard let sid = atom.sectionID, scopeIDs.contains(sid) else { return false }
+            let belongsToNote = atom.sectionID.map { noteIDs.contains($0) } ?? false
+            switch scope {
+            case .project:
+                if belongsToNote { return false }
+            case .allNotes:
+                if !belongsToNote { return false }
+            case .currentSection, .selection:
+                if let scopeIDs {
+                    guard let sid = atom.sectionID, scopeIDs.contains(sid) else { return false }
+                }
             }
             if needle.isEmpty { return true }
             return atom.excerpt.lowercased().contains(needle)
@@ -361,10 +411,9 @@ extension AppModel {
     }
 
     func filteredUsedCitations(scope: CitationScope, query: String) -> [SupportUsedCitation] {
-        let scopeIDs = citationScopeSectionIDs(scope)
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return supportUsedCitations.filter { item in
-            if let scopeIDs, !scopeIDs.contains(item.sectionID) { return false }
+            guard citationItemInScope(sectionID: item.sectionID, isFromNote: item.isFromNote, scope: scope) else { return false }
             if needle.isEmpty { return true }
             return item.excerpt.lowercased().contains(needle)
                 || item.label.lowercased().contains(needle)
@@ -374,10 +423,9 @@ extension AppModel {
     }
 
     func filteredPendingItems(scope: CitationScope, query: String) -> [SupportPendingItem] {
-        let scopeIDs = citationScopeSectionIDs(scope)
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return supportPendingItems.filter { item in
-            if let scopeIDs, !scopeIDs.contains(item.sectionID) { return false }
+            guard citationItemInScope(sectionID: item.sectionID, isFromNote: item.isFromNote, scope: scope) else { return false }
             if needle.isEmpty { return true }
             return item.excerpt.lowercased().contains(needle)
                 || item.label.lowercased().contains(needle)
@@ -386,9 +434,16 @@ extension AppModel {
         }
     }
 
-    /// 已选用条目在正文里的显示编号：新式引用按所在小节的阅读顺序派生，旧式引用沿用标签。
+    /// 已选用条目在所在文本里的显示编号：新式引用按所在小节/资料的阅读顺序派生，旧式引用沿用标签。
     func citationDisplayLabel(for item: SupportUsedCitation) -> String {
         guard item.citation.isNumbered else { return item.label }
+        if item.isFromNote {
+            if let doc = citationNoteDocs().first(where: { $0.note.id == item.sectionID })?.doc {
+                let numbering = CitationProjection.numbering(in: Scrivenings.merge([(item.sectionID, doc)]))
+                return CitationProjection.markerLabel(for: item.citation, numbering: numbering)
+            }
+            return item.label
+        }
         if let doc = sectionDocs[item.sectionID] {
             let numbering = CitationProjection.numbering(in: Scrivenings.merge([(item.sectionID, doc)]))
             return CitationProjection.markerLabel(for: item.citation, numbering: numbering)
@@ -415,6 +470,14 @@ extension AppModel {
         }
         let panelOpen = citationPanelCategory != nil
         if panelOpen { suspendCitationPanelForNavigation() }
+        // 候选是在某条资料里留下时，回到那条资料插入；否则回到项目正文对应小节。
+        if let noteID = atom.sectionID, notes.contains(where: { $0.id == noteID }) || noteDraft?.id == noteID {
+            if !(isNoteWorkspace && selectedNoteID == noteID) {
+                openNote(id: noteID)
+            }
+            DispatchQueue.main.async { [weak self] in self?.insertAtomAtCaret(atom) }
+            return
+        }
         let preferred = atom.sectionID.flatMap { node(id: $0)?.kind == .section ? $0 : nil }
         let target: String?
         if workspace == .writing, hasActiveSession, preferred == nil || currentSessionIDs.contains(preferred ?? "") {
@@ -431,7 +494,8 @@ extension AppModel {
     }
 
     private func insertAtomAtCaret(_ atom: CitationAtom) {
-        let sel = editor.selectedRange()
+        let controller = activeEditor
+        let sel = controller.selectedRange()
         let at = sel.length > 0 ? sel.location + sel.length : nil
         _ = insertCitationReference(noteID: atom.noteID, excerpt: atom.excerpt, locator: atom.locator, at: at)
     }
@@ -450,11 +514,13 @@ extension AppModel {
         setStatus(L("已从候选移除。"))
     }
 
-    /// 已选用「定位到正文」：跳到编号所在位置并回到编辑器。
+    /// 已选用「定位到正文 / 资料」：跳到编号所在位置并回到编辑器。
     func locateUsedCitation(_ item: SupportUsedCitation) {
         if citationPanelCategory != nil { suspendCitationPanelForNavigation() }
         DispatchQueue.main.async { [weak self] in
-            self?.jumpToSupportLocation(sectionID: item.sectionID, utf16Location: item.utf16Location)
+            self?.jumpToCitationLocation(sectionID: item.sectionID,
+                                         utf16Location: item.utf16Location,
+                                         isFromNote: item.isFromNote)
         }
     }
 
@@ -468,11 +534,13 @@ extension AppModel {
         }
     }
 
-    /// 待解决「定位到正文」：跳到该引用所在位置并返回编辑器。
+    /// 待解决「定位到正文 / 资料」：跳到该引用所在位置并返回编辑器。
     func locatePendingCitation(_ item: SupportPendingItem) {
         if citationPanelCategory != nil { suspendCitationPanelForNavigation() }
         DispatchQueue.main.async { [weak self] in
-            self?.jumpToSupportLocation(sectionID: item.sectionID, utf16Location: item.utf16Location)
+            self?.jumpToCitationLocation(sectionID: item.sectionID,
+                                         utf16Location: item.utf16Location,
+                                         isFromNote: item.isFromNote)
         }
     }
 
@@ -485,7 +553,9 @@ extension AppModel {
         if citationPanelCategory != nil { suspendCitationPanelForNavigation() }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.jumpToSupportLocation(sectionID: item.sectionID, utf16Location: item.utf16Location)
+            self.jumpToCitationLocation(sectionID: item.sectionID,
+                                        utf16Location: item.utf16Location,
+                                        isFromNote: item.isFromNote)
             DispatchQueue.main.async {
                 self.openCitationPicker()
             }

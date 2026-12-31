@@ -202,11 +202,11 @@ extension AppModel {
         _ = ensureAtom(noteID: hit.noteID,
                        excerpt: made.excerpt,
                        locator: hit.locator,
-                       sectionID: currentWritingSectionID)
+                       sectionID: isNoteWorkspace ? currentNoteIDForCitations : currentWritingSectionID)
         setStatus(L("已留作候选。"))
     }
 
-    /// 把命中句引用到正文：编号落在所选文字末尾，不吞掉选区。
+    /// 把命中句引用到当前文本（项目正文或资料笔记）：编号落在所选文字末尾，不吞掉选区。
     func citeRelatedHit(_ hit: RetrievedSnippet) {
         guard settings.enableCitation else {
             setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
@@ -216,18 +216,16 @@ extension AppModel {
         let insert: () -> Void = { [weak self] in
             guard let self else { return }
             guard self.canEditWritingDocument else {
-                self.setStatus(L("请先回到正文再引用。"))
+                self.setStatus(L("请先回到正文或资料再引用。"))
                 return
             }
-            let sel = self.editor.selectedRange()
+            let target = self.activeEditor
+            let sel = target.selectedRange()
             let at = sel.length > 0 ? sel.location + sel.length : nil
             _ = self.insertCitationReference(noteID: hit.noteID, excerpt: excerpt, locator: hit.locator, at: at)
         }
         if relatedReturnContext != nil {
             returnFromRelatedSource(completion: insert)
-        } else if isNoteWorkspace {
-            returnToWriting()
-            DispatchQueue.main.async(execute: insert)
         } else {
             insert()
         }

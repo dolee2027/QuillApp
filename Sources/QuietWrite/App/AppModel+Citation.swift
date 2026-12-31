@@ -24,19 +24,23 @@ struct CitationPickerRequest: Identifiable, Equatable {
     let selectionLength: Int
     let sectionID: String?
     let hits: [RetrievedSnippet]
+    /// true 表示在资料笔记里添加出处；sectionID 是资料 id。
+    let isNote: Bool
 
     init(id: String = UUID().uuidString,
          selectionText: String,
          selectionLocation: Int,
          selectionLength: Int,
          sectionID: String?,
-         hits: [RetrievedSnippet]) {
+         hits: [RetrievedSnippet],
+         isNote: Bool = false) {
         self.id = id
         self.selectionText = selectionText
         self.selectionLocation = selectionLocation
         self.selectionLength = selectionLength
         self.sectionID = sectionID
         self.hits = hits
+        self.isNote = isNote
     }
 }
 
@@ -96,16 +100,20 @@ extension AppModel {
     }
 
     /// 新式引用插入：在给定位置（通常是所选文字末尾）落下一个 `[n]` 标记并建立双向连接。
+    /// 项目正文与资料笔记共用这套设计：在资料里插入时 owner 是资料 id，并在该资料内独立编号。
     @discardableResult
-    func insertCitationReference(noteID: String, excerpt: String, locator: CitationLocator?, at location: Int? = nil) -> Bool {
+    func insertCitationReference(noteID: String, excerpt: String, locator: CitationLocator?, at location: Int? = nil, inNote: Bool? = nil) -> Bool {
         guard canEditWritingDocument else { return false }
+        let useNote = inNote ?? isNoteWorkspace
+        let controller = useNote ? noteEditor : editor
+        guard controller.textView != nil else { return false }
         let trimmed = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let made = CitationExcerpt.make(from: trimmed) else {
             setStatus(L("这段文字太短，暂时不能作为出处。"))
             return false
         }
-        let sectionID = currentWritingSectionID
-        guard let atom = ensureAtom(noteID: noteID, excerpt: made.excerpt, locator: locator, sectionID: sectionID),
+        let ownerID = useNote ? (noteDraft?.id ?? selectedNoteID) : currentWritingSectionID
+        guard let atom = ensureAtom(noteID: noteID, excerpt: made.excerpt, locator: locator, sectionID: ownerID),
               let reference = ensureReference(atomID: atom.id) else { return false }
         let citation = CitationRef(noteID: noteID,
                                    label: "[0]",
@@ -114,10 +122,10 @@ extension AppModel {
                                    locator: locator,
                                    refID: reference.id)
         if let location {
-            editor.jump(toUTF16: location)
+            controller.jump(toUTF16: location)
         }
-        guard editor.insertCitation(citation) else { return false }
-        setStatus(L("已引用到正文。"))
+        guard controller.insertCitation(citation) else { return false }
+        setStatus(useNote ? L("已引用到资料。") : L("已引用到正文。"))
         return true
     }
 
@@ -133,29 +141,44 @@ extension AppModel {
                 for run in paragraph.runs where run.attrs?.citation?.refID == refID { return true }
             }
         }
+        for (_, doc) in citationNoteDocs() {
+            for paragraph in doc.paragraphs {
+                for run in paragraph.runs where run.attrs?.citation?.refID == refID { return true }
+            }
+        }
         return false
     }
 
     // MARK: - Picker
 
-    /// 右键「添加出处…」或斜杠 `/引用`：打开统一选择器。
+    /// 右键「添加出处…」或斜杠 `/引用`：打开统一选择器。项目正文与资料笔记都可以添加。
     func openCitationPicker() {
         guard settings.enableCitation else {
             setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
             return
         }
-        guard workspace == .writing, hasActiveSession, editor.textView != nil else {
-            setStatus(L("请先打开一节正文，再添加出处。"))
-            return
+        let inNote = isNoteWorkspace
+        if inNote {
+            guard noteEditor.textView != nil, currentNoteIDForCitations != nil else {
+                setStatus(L("请先打开一条资料，再添加出处。"))
+                return
+            }
+        } else {
+            guard workspace == .writing, hasActiveSession, editor.textView != nil else {
+                setStatus(L("请先打开一节正文，再添加出处。"))
+                return
+            }
         }
-        let sel = editor.selectedRange()
-        let selected = sel.length > 0 ? editor.text(in: sel) : editor.currentParagraphText
+        let controller = activeEditor
+        let sel = controller.selectedRange()
+        let selected = sel.length > 0 ? controller.text(in: sel) : controller.currentParagraphText
         let text = selected.trimmingCharacters(in: .whitespacesAndNewlines)
         citationPickerRequest = CitationPickerRequest(selectionText: text,
                                                       selectionLocation: sel.location,
                                                       selectionLength: sel.length,
-                                                      sectionID: currentWritingSectionID,
-                                                      hits: relatedResults)
+                                                      sectionID: inNote ? currentNoteIDForCitations : currentWritingSectionID,
+                                                      hits: relatedResults,
+                                                      isNote: inNote)
     }
 
     func dismissCitationPicker() {
@@ -190,14 +213,18 @@ extension AppModel {
 
     private func pickCitation(noteID: String, excerpt: String, locator: CitationLocator?, request: CitationPickerRequest) {
         citationPickerRequest = nil
-        guard workspace == .writing else {
-            // 选择器只能在正文里打开；万一期间换了工作区，直接按当前光标插入。
+        let controller = request.isNote ? noteEditor : editor
+        let stillThere = request.isNote
+            ? (isNoteWorkspace && noteEditor.textView != nil && currentNoteIDForCitations == request.sectionID)
+            : (workspace == .writing && editor.textView != nil)
+        guard stillThere else {
+            // 选择器打开期间换了工作区：按当前光标插入到当前编辑器。
             _ = insertCitationReference(noteID: noteID, excerpt: excerpt, locator: locator)
             return
         }
-        let length = (editor.textView?.string as NSString?)?.length ?? 0
+        let length = (controller.textView?.string as NSString?)?.length ?? 0
         let end = min(max(0, request.selectionLocation + request.selectionLength), length)
-        _ = insertCitationReference(noteID: noteID, excerpt: excerpt, locator: locator, at: end)
+        _ = insertCitationReference(noteID: noteID, excerpt: excerpt, locator: locator, at: end, inNote: request.isNote)
     }
 
     // MARK: - Numbered citation jump

@@ -226,6 +226,47 @@ struct CitationPanelTests {
         #expect(counts.pending == 1)
     }
 
+    @Test func noteCitationsHaveOwnScopeAndStaySeparateFromProjectCounts() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [OutlineNode(id: "s1", title: "第一节", kind: .section)]
+        model.notes = [Note(id: "n2", title: "资料乙", body: "被引用的摘录。")]
+
+        let targetAtom = try #require(model.ensureAtom(noteID: "n2", excerpt: "被引用的摘录。", sectionID: "n1"))
+        let targetRef = try #require(model.ensureReference(atomID: targetAtom.id))
+        let projectAtom = try #require(model.ensureAtom(noteID: "n2", excerpt: "项目里的摘录。", sectionID: "s1"))
+        let projectRef = try #require(model.ensureReference(atomID: projectAtom.id))
+
+        model.sectionDocs = ["s1": RichDoc(paragraphs: [Paragraph(id: "p1", runs: [
+            numberedMarker(refID: projectRef.id, label: "[1]", noteID: "n2", excerpt: "项目里的摘录。"),
+        ])])]
+        let noteDoc = RichDoc(paragraphs: [Paragraph(id: "np1", runs: [
+            TextRun(text: "资料正文"),
+            numberedMarker(refID: targetRef.id, label: "[1]", noteID: "n2", excerpt: "被引用的摘录。"),
+        ])])
+        model.notes.insert(Note(id: "n1", title: "资料甲", body: "", doc: noteDoc), at: 0)
+        model.workspace = .note("n1")
+        model.selectedNoteID = "n1"
+        model.noteDraft = model.notes[0]
+
+        model.selectSidebarTab(.research, refresh: false)
+        model.selectSidebarTab(.support, refresh: false)
+        #expect(model.activeCitationScope == .currentSection)
+        #expect(model.citationScopeTitle(model.activeCitationScope) == L("当前资料"))
+        let used = model.filteredUsedCitations(scope: .currentSection, query: "")
+        #expect(used.count == 1)
+        #expect(used.first?.isFromNote == true)
+        #expect(used.first?.sectionID == "n1")
+        #expect(model.citationDisplayLabel(for: try #require(used.first)) == "[1]")
+        #expect(model.citationFolderCounts.used == 1)
+        #expect(model.citationFolderCounts(in: .allNotes).used == 1)
+        #expect(model.citationFolderCounts(in: .project).used == 1)
+        #expect(model.supportUsedCitations.count == 2)
+        // 项目全项目统计不把资料里的引用算进去（帮助工程的项目引用数量保持不变）。
+        #expect(model.filteredUsedCitations(scope: .project, query: "").allSatisfy { !$0.isFromNote })
+    }
+
     @Test func rulesTextAcceptsPresetsAndCountsLines() {
         let host = makeHost()
         defer { host.cleanup() }
