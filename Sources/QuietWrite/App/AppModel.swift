@@ -741,9 +741,7 @@ final class AppModel: ObservableObject {
         splitEditor.detach()
         isSplitView = false
         splitSectionID = nil
-        backStack = []
-        forwardStack = []
-        isHistoryNavigating = false
+        clearNavigationHistory()
         workspace = .writing
         resetAIStateForWorkChange()
         ambientResults = []
@@ -1097,6 +1095,8 @@ final class AppModel: ObservableObject {
             citationSuspendedCategory = nil
             citationPanelOrigin = nil
             citationPanelQuery = ""
+            // 切换写作项目后不保留上一个项目的后退 / 前进记录，避免跨项目串内容。
+            clearNavigationHistory()
             var s = settings
             s.lastProjectID = id
             settings = s
@@ -1758,6 +1758,13 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: - 正文标题栏、相邻切换、导航历史与分屏
+
+    /// 清空正文标题栏的后退 / 前进历史；切换工程或写作项目时调用。
+    private func clearNavigationHistory() {
+        backStack.removeAll()
+        forwardStack.removeAll()
+        isHistoryNavigating = false
+    }
 
     private var currentDocumentLocation: DocumentLocation? {
         if isNoteWorkspace {
