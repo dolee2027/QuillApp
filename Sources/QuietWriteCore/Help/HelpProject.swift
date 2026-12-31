@@ -20,7 +20,7 @@ public enum HelpProject {
     public static let workID = "work_help"
     public static let projectID = "proj_help"
     public static let researchProjectID = "res_help"
-    public static let contentVersion = 3
+    public static let contentVersion = 4
 
     static let noteDeepWork = "note_help_deepwork"
     static let noteAmusing = "note_help_amusing"

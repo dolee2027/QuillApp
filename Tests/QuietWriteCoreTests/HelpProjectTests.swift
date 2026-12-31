@@ -151,6 +151,37 @@ struct HelpProjectTests {
         #expect(CitationStore(layout: layout).load().workspace == before)
     }
 
+    @Test("旧版 v3 帮助正文被清空后，再次打开会重建并恢复实际引用")
+    func upgradeRepairsEmptiedHelp() throws {
+        let root = try makeLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let info = try HelpProject.installIfNeeded(in: root)
+        let packageURL = try #require(info.packageURL)
+        let layout = LibraryLayout(workPackage: packageURL)
+        let project = ProjectStore(layout: layout, projectID: HelpProject.projectID)
+        try project.saveDoc(RichDoc(paragraphs: [Paragraph(style: .body, text: "")]), sectionID: "help_cite")
+        try project.saveDoc(RichDoc(paragraphs: [Paragraph(style: .body, text: "")]), sectionID: "help_pending")
+        try Data("{\"version\":3}".utf8).write(to: layout.hiddenDir.appendingPathComponent("help-content.json"))
+
+        #expect(HelpProject.needsUpgrade(in: root))
+        _ = try HelpProject.installIfNeeded(in: root)
+        #expect(!HelpProject.needsUpgrade(in: root))
+        #expect(HelpProject.installedVersion(in: root) == HelpProject.contentVersion)
+
+        let outline = try project.loadOutline()
+        var numbered = 0
+        for sid in OutlineTree.sectionIDs(in: outline) {
+            let doc = try project.loadDoc(sectionID: sid)
+            for paragraph in doc.paragraphs {
+                for run in paragraph.runs where !(run.attrs?.citation?.refID ?? "").isEmpty {
+                    numbered += 1
+                }
+            }
+        }
+        #expect(numbered >= 4)
+        #expect(!project.loadDoc(sectionID: "help_cite").plainText.isEmpty)
+    }
+
     @Test("帮助资料可被检索与相关查询命中")
     func helpNotesAreSearchable() async throws {
         let root = try makeLibrary()
