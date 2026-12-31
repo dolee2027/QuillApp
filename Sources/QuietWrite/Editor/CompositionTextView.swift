@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import AppKit
+import CoreImage
 import SwiftUI
 import QuietWriteCore
 
@@ -232,7 +233,14 @@ final class CompositionTextView: NSTextView {
         endDragFeedback()
         guard let contentView = window.contentView, let storage = textStorage else { return }
         let substring = storage.attributedSubstring(from: source)
-        guard let snapshot = makeDragGhostSnapshot(from: substring) else { return }
+        var preferredWidth: CGFloat = 0
+        if let lm = layoutManager, let tc = textContainer, lm.numberOfGlyphs > 0 {
+            let glyphRange = lm.glyphRange(forCharacterRange: source, actualCharacterRange: nil)
+            if glyphRange.length > 0 {
+                preferredWidth = ceil(lm.boundingRect(forGlyphRange: glyphRange, in: tc).width)
+            }
+        }
+        guard let snapshot = makeDragGhostSnapshot(from: substring, preferredWidth: preferredWidth) else { return }
         let ghost = DragGhostView(image: snapshot.image,
                                   size: snapshot.size,
                                   accent: qwTheme.nsAccent,
@@ -276,22 +284,28 @@ final class CompositionTextView: NSTextView {
         NSCursor.arrow.set()
     }
 
-    /// 把选中的富文本（保留字体、颜色、引用编号样式）渲染成半透明拖动虚影。
-    private func makeDragGhostSnapshot(from substring: NSAttributedString) -> (image: NSImage, size: NSSize)? {
+    /// 把选中的富文本渲染成与原文同宽、表面虚化的半透明拖动虚影（只作示意，不是清晰正文）。
+    private func makeDragGhostSnapshot(from substring: NSAttributedString, preferredWidth: CGFloat = 0) -> (image: NSImage, size: NSSize)? {
         guard substring.length > 0 else { return nil }
-        let maxTextWidth: CGFloat = 320
-        let maxTextHeight: CGFloat = 170
+        let maxAllowedWidth: CGFloat = 620
+        let targetWidth: CGFloat
+        if preferredWidth > 0 {
+            targetWidth = min(max(44, ceil(preferredWidth) + 4), maxAllowedWidth)
+        } else {
+            targetWidth = 320
+        }
+        let maxTextHeight: CGFloat = 190
         let drawOptions: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-        let measured = substring.boundingRect(with: NSSize(width: maxTextWidth, height: .greatestFiniteMagnitude),
+        let measured = substring.boundingRect(with: NSSize(width: targetWidth, height: .greatestFiniteMagnitude),
                                               options: drawOptions)
-        let textWidth = max(36, min(maxTextWidth, ceil(measured.width)))
+        let textWidth = max(36, min(maxAllowedWidth, max(targetWidth, ceil(measured.width))))
         let fullHeight = ceil(measured.height)
         let textHeight = min(max(22, fullHeight), maxTextHeight)
-        let padX: CGFloat = 14
-        let padY: CGFloat = 11
+        let padX: CGFloat = 12
+        let padY: CGFloat = 10
         let size = NSSize(width: textWidth + padX * 2, height: textHeight + padY * 2)
         let truncated = fullHeight > maxTextHeight + 0.5
-        let image = NSImage(size: size, flipped: true) { _ in
+        let sharp = NSImage(size: size, flipped: true) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             let textRect = NSRect(x: padX, y: padY, width: textWidth, height: textHeight)
             ctx.saveGState()
@@ -300,7 +314,7 @@ final class CompositionTextView: NSTextView {
             if truncated {
                 // 长选区底部渐隐，读作“虚影”而不是生硬截断。
                 ctx.setBlendMode(.destinationOut)
-                let fade = min(34, textHeight * 0.35)
+                let fade = min(36, textHeight * 0.35)
                 let colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.cgColor] as CFArray
                 if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
                     ctx.drawLinearGradient(gradient,
@@ -312,7 +326,20 @@ final class CompositionTextView: NSTextView {
             ctx.restoreGState()
             return true
         }
-        return (image, size)
+        return (blurredGhostImage(sharp, radius: 2.4), size)
+    }
+
+    private func blurredGhostImage(_ image: NSImage, radius: CGFloat) -> NSImage {
+        guard radius > 0, let tiff = image.tiffRepresentation,
+              let input = CIImage(data: tiff),
+              let filter = CIFilter(name: "CIGaussianBlur") else { return image }
+        filter.setValue(input, forKey: kCIInputImageKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        guard let output = filter.outputImage?.cropped(to: input.extent) else { return image }
+        let blurred = NSImage(size: image.size)
+        blurred.addRepresentation(NSCIImageRep(ciImage: output))
+        blurred.size = image.size
+        return blurred
     }
 
     private func dropTarget(at point: NSPoint, source: NSRange) -> Int? {
@@ -1798,22 +1825,22 @@ private final class DragGhostView: NSView {
         wantsLayer = true
         layer?.cornerRadius = 12
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = background.withAlphaComponent(0.88).cgColor
+        layer?.backgroundColor = background.withAlphaComponent(0.82).cgColor
         layer?.borderWidth = 1
-        layer?.borderColor = accent.withAlphaComponent(0.32).cgColor
+        layer?.borderColor = accent.withAlphaComponent(0.26).cgColor
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.26
-        layer?.shadowRadius = 16
-        layer?.shadowOffset = CGSize(width: 0, height: -6)
+        layer?.shadowOpacity = 0.24
+        layer?.shadowRadius = 14
+        layer?.shadowOffset = CGSize(width: 0, height: -5)
         layer?.masksToBounds = false
-        layer?.transform = CATransform3DMakeRotation(-0.022, 0, 0, 1)
+        layer?.transform = CATransform3DMakeRotation(-0.012, 0, 0, 1)
         let imageView = NSImageView(frame: bounds)
         imageView.image = image
         imageView.imageScaling = .scaleNone
         imageView.isEditable = false
         imageView.wantsLayer = true
         imageView.layer?.backgroundColor = NSColor.clear.cgColor
-        imageView.alphaValue = 0.93
+        imageView.alphaValue = 0.68
         addSubview(imageView)
         alphaValue = 0.96
     }

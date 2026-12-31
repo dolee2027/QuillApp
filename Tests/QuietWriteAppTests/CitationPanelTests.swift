@@ -247,12 +247,18 @@ struct CitationPanelTests {
         model.noteEditor.jump(toUTF16: poemRange.location, length: poemRange.length)
         #expect(model.isNoteWorkspace)
 
-        // 资料选区只留作候选，不抢着插到正文开头。
-        model.saveSelectedNoteTextAsCandidate()
+        // 资料选区只留作候选，不抢着插到正文开头（走浮签按钮绑定的同一回调）。
+        #expect(model.noteEditor.onSaveSelectionAsCandidate != nil)
+        model.noteEditor.onSaveSelectionAsCandidate?()
         #expect(model.workspace == .note("n1"))
         let atom = try #require(model.candidateAtomsInWarehouse.first { $0.excerpt == "三十功名尘与土，八千里路云和月。" })
         #expect(atom.noteID == "n1")
         #expect(atom.sectionID == nil)
+        // 留作候选后，资料区当前资料范围与侧栏引用计数立刻能看到，不再显示 0。
+        model.selectSidebarTab(.support, refresh: false)
+        #expect(model.activeCitationScope == .currentSection)
+        #expect(model.filteredCandidateAtoms(scope: .currentSection, query: "").contains { $0.id == atom.id })
+        #expect(model.citationFolderCounts.candidates == 1)
 
         // 回到正文，光标放在想插入的位置，再打开「引用 → 候选」。
         model.selectSection(sid)
@@ -280,6 +286,39 @@ struct CitationPanelTests {
         let refID = try #require(citation.refID)
         #expect(model.isReferenceUsed(refID))
         #expect(!model.candidateAtomsInWarehouse.contains { $0.id == atom.id })
+    }
+
+    @Test func recentCandidateInsertsAtCurrentCursorInAnotherSection() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        _ = try openTestProject(host)
+        model.notes = [Note(id: "n1", title: "资料", body: "候选句。")]
+        let atom = try #require(model.ensureAtom(noteID: "n1", excerpt: "候选句。", sectionID: "s1"))
+        model.outline = [
+            OutlineNode(id: "s1", title: "甲节", kind: .section),
+            OutlineNode(id: "s2", title: "乙节", kind: .section),
+        ]
+        model.sectionDocs = ["s2": RichDoc(paragraphs: [Paragraph(style: .body, text: "开头结尾")])]
+        model.openSession(sectionIDs: ["s2"], selected: "s2")
+        let tv = makeEditorTextView()
+        model.editor.attach(textView: tv, container: EditorContainerView())
+        #expect(tv.string == "开头结尾")
+        model.editor.jump(toUTF16: 2)
+
+        // 候选附带的所属小节是 s1，在当前 s2 的按节筛选里看不到它；但侧栏「最近候选」全局可见。
+        #expect(model.filteredCandidateAtoms(scope: .currentSection, query: "").isEmpty)
+        #expect(model.candidateAtomsInWarehouse.contains { $0.id == atom.id })
+        #expect(model.insertCandidateAtCurrentPosition(atom))
+        #expect(model.workspace == .writing)
+        #expect(model.currentSessionIDs == ["s2"])
+        #expect(tv.string == "开头候选句。[1]结尾")
+        let merged = try #require(model.editor.currentMerged())
+        let runs = merged.paragraphs.flatMap { $0.paragraph.runs }
+        let citation = try #require(runs.compactMap { $0.attrs?.citation }.first)
+        #expect(citation.excerpt == "候选句。")
+        #expect(citation.isNumbered)
+        #expect(model.isReferenceUsed(try #require(citation.refID)))
     }
 
     @Test func deletingCitationRenumbersRemaining() throws {

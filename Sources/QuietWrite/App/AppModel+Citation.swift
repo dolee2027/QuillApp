@@ -180,7 +180,7 @@ extension AppModel {
         }
         let locator = CitationLocator(charStart: sel.location, charEnd: sel.location + sel.length)
         _ = ensureAtom(noteID: sourceNoteID, excerpt: made.excerpt, locator: locator, sectionID: nil)
-        setStatus(LF("已把「%@」的所选文字留作候选，可在侧栏「引用 → 候选」里用于正文。", citationTitle(for: sourceNoteID)))
+        setStatus(LF("已把「%@」的所选文字留作候选，可在侧栏「引用 → 最近候选」点「用于正文」插入到当前光标。", citationTitle(for: sourceNoteID)))
     }
 
     // MARK: - Picker

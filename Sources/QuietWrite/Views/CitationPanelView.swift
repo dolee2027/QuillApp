@@ -65,6 +65,9 @@ struct CitationSidebarView: View {
                             folderRow(category)
                         }
                     }
+                    if !recentCandidates.isEmpty {
+                        recentCandidatesSection
+                    }
                     Text(L("候选留在这里；引用到正文后才编号。点开任一文件夹，在主区域筛选、搜索与管理。"))
                         .font(.system(size: 10.5))
                         .foregroundColor(model.theme.secondaryText.opacity(0.85))
@@ -79,6 +82,68 @@ struct CitationSidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var recentCandidates: [CitationAtom] {
+        Array(model.candidateAtomsInWarehouse.prefix(3))
+    }
+
+    private var recentCandidatesSection: some View {
+        let atoms = recentCandidates
+        let total = model.candidateAtomsInWarehouse.count
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(L("最近候选"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(model.theme.secondaryText)
+                Spacer(minLength: 4)
+                if total > atoms.count {
+                    Button {
+                        model.openCitationPanel(.candidates)
+                    } label: {
+                        Text(LF("全部 %d 条 ›", total))
+                            .font(.system(size: 10))
+                            .foregroundColor(model.theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("在主区域打开候选面板查看全部"))
+                }
+            }
+            .padding(.horizontal, 4)
+            ForEach(atoms) { atom in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(atom.excerpt)
+                        .font(.custom("STSongti-SC-Regular", size: 11.5))
+                        .foregroundColor(model.theme.text.opacity(0.94))
+                        .lineSpacing(2)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) {
+                        Text(model.citationTitle(for: atom.noteID))
+                            .font(.system(size: 9.5))
+                            .foregroundColor(model.theme.secondaryText)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button {
+                            model.insertCandidateAtCurrentPosition(atom)
+                        } label: {
+                            Text(L("用于正文"))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(model.theme.accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(model.theme.accent.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("把这条候选的「原句[n]」插入到当前正文或资料的光标处，不切换小节"))
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.38)))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(model.theme.hairline.opacity(0.7), lineWidth: 1))
+            }
+        }
     }
 
     private var header: some View {

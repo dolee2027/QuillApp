@@ -402,7 +402,11 @@ extension AppModel {
             case .currentSection, .selection:
                 if let scopeIDs {
                     if isNoteWorkspace {
-                        guard let sid = atom.sectionID, scopeIDs.contains(sid) else { return false }
+                        // 资料选区留下的未归属候选（sectionID 为空）在所有资料范围都可见；
+                        // 其它候选只在自己所属的资料里显示。
+                        if let sid = atom.sectionID {
+                            guard scopeIDs.contains(sid) else { return false }
+                        }
                     } else if let sid = atom.sectionID {
                         // 资料选区留下的未归属候选（sectionID 为空）在所有正文范围都可见。
                         guard scopeIDs.contains(sid) else { return false }
@@ -506,6 +510,26 @@ extension AppModel {
         } else {
             DispatchQueue.main.async { [weak self] in self?.insertCandidateAtomAsQuote(atom) }
         }
+    }
+
+    /// 直接在当前正文或资料的光标 / 选区末尾插入候选「原句[n]」，不切换小节、不离开当前文本。
+    /// 用于侧栏「最近候选」的「用于正文」：换到目标文本、放好光标后一键插入刚留的候选。
+    @discardableResult
+    func insertCandidateAtCurrentPosition(_ atom: CitationAtom) -> Bool {
+        guard settings.enableCitation else {
+            setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
+            return false
+        }
+        if citationPanelCategory != nil {
+            useCandidateAtom(atom)
+            return true
+        }
+        guard canEditWritingDocument, activeEditor.textView != nil else {
+            setStatus(L("请先在正文或资料里放好光标，再插入候选。"))
+            return false
+        }
+        insertCandidateAtomAsQuote(atom)
+        return true
     }
 
     private func insertCandidateAtomAsQuote(_ atom: CitationAtom, attempt: Int = 0) {
