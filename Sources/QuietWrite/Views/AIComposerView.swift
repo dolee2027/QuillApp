@@ -727,6 +727,11 @@ struct AIComposerView: View {
                 focusToken += 1
                 model.askRelatedQueryFromSelection()
             },
+            CommandDef(token: L("/引用"), symbol: "quote.bubble", title: L("引用"), subtitle: L("为所选文字添加出处：先给相关查询匹配，再给候选与最近使用")) { [model] in
+                model.composerText = ""
+                focusToken += 1
+                model.openCitationPicker()
+            },
             CommandDef(token: L("/文件"), symbol: "paperclip", title: L("文件"), subtitle: L("添加文件或图片作为上下文")) { [model] in
                 model.composerText = ""
                 focusToken += 1
@@ -1088,6 +1093,11 @@ struct AIComposerView: View {
                 model.composerText = ""
                 focusToken += 1
                 model.askRelatedQueryFromSelection()
+                return
+            case L("/引用"):
+                model.composerText = ""
+                focusToken += 1
+                model.openCitationPicker()
                 return
             case L("/文件"):
                 model.composerText = rest

@@ -51,7 +51,8 @@ public enum ExportFormat: String, CaseIterable, Sendable {
 public enum DocumentExporter {
     // MARK: - Markdown
 
-    public static func markdown(_ doc: MergedDoc, title: String? = nil, citationLabels: [String: String] = [:], assetsFolder: String? = nil) -> String {
+    public static func markdown(_ rawDoc: MergedDoc, title: String? = nil, citationLabels: [String: String] = [:], assetsFolder: String? = nil) -> String {
+        let doc = CitationProjection.applying(CitationProjection.numbering(in: rawDoc), to: rawDoc)
         var lines: [String] = []
         if let title, !title.isEmpty {
             lines.append("# \(title)")
@@ -134,6 +135,10 @@ public enum DocumentExporter {
     }
 
     private static func inlineCitationLabel(_ cite: CitationRef, citationLabels: [String: String]) -> String {
+        // 新式引用已是投影后的 [n]，不再套资料标题。
+        if cite.isNumbered {
+            return cite.label.isEmpty ? "[?]" : cite.label
+        }
         if !cite.noteID.isEmpty, let mapped = citationLabels[cite.noteID], !mapped.isEmpty {
             return CitationResolver.inlineLabel(mapped)
         }
@@ -217,7 +222,8 @@ public enum DocumentExporter {
     // MARK: - Plain Text
 
     /// 纯文本导出：不带任何 Markdown / 富文本标记，列表保留可读的符号或序号。
-    public static func plainText(_ doc: MergedDoc, title: String? = nil, citationLabels: [String: String] = [:]) -> String {
+    public static func plainText(_ rawDoc: MergedDoc, title: String? = nil, citationLabels: [String: String] = [:]) -> String {
+        let doc = CitationProjection.applying(CitationProjection.numbering(in: rawDoc), to: rawDoc)
         var lines: [String] = []
         if let title, !title.isEmpty {
             lines.append(title)
@@ -338,7 +344,8 @@ public enum DocumentExporter {
 
     /// 生成可被 Word / Pages / LibreOffice 打开的 OOXML 文档（ZIP store 打包，无第三方依赖）。
     /// `headerText` 为页眉文字，缺省时使用 `title`。
-    public static func docx(_ doc: MergedDoc, title: String? = nil, headerText: String? = nil, citationLabels: [String: String] = [:], assetsDir: URL? = nil) throws -> Data {
+    public static func docx(_ rawDoc: MergedDoc, title: String? = nil, headerText: String? = nil, citationLabels: [String: String] = [:], assetsDir: URL? = nil) throws -> Data {
+        let doc = CitationProjection.applying(CitationProjection.numbering(in: rawDoc), to: rawDoc)
         var entries: [(String, Data)] = []
         var rels: [String] = [
             #"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,

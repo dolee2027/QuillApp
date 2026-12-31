@@ -179,22 +179,27 @@ public struct CitationRef: Codable, Equatable, Hashable, Sendable {
     public var locator: CitationLocator?
     /// 待补出处占位：此时 `noteID` 为空，正文可见，等待作者日后补全。
     public var pending: Bool?
+    /// 新式引用：指向库级引用仓里的一条 `CitationReference`；编号按文档顺序派生，不存编号。
+    public var refID: String?
 
     public init(noteID: String,
                 label: String,
                 excerpt: String? = nil,
                 excerptHash: String? = nil,
                 locator: CitationLocator? = nil,
-                pending: Bool? = nil) {
+                pending: Bool? = nil,
+                refID: String? = nil) {
         self.noteID = noteID
         self.label = label
         self.excerpt = excerpt
         self.excerptHash = excerptHash
         self.locator = locator
         self.pending = pending
+        self.refID = refID
     }
 
     public var isPending: Bool { pending == true }
+    public var isNumbered: Bool { !(refID ?? "").isEmpty && !isPending }
 }
 
 public enum ParagraphAlignment: String, Codable, CaseIterable, Sendable {

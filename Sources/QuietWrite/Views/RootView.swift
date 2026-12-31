@@ -47,6 +47,9 @@ struct RootView: View {
         .sheet(isPresented: $model.importResearchSheetVisible) {
             ImportResearchView().environmentObject(model)
         }
+        .sheet(item: $model.citationPickerRequest) { request in
+            CitationPickerView(request: request).environmentObject(model)
+        }
         .overlay(alignment: .topLeading) {
             if let tip = model.hoverTip {
                 Text(tip.text)

@@ -54,6 +54,7 @@ final class EditorController: NSObject, ObservableObject {
     /// 切到资料原文后要高亮的命中句（等编辑器挂上后执行）。
     private var pendingPhraseHighlight: (phrase: String, near: Int, style: PhraseHighlightStyle)?
     private var phraseHighlightRange: NSRange?
+    private var isApplyingCitationNumbers = false
 
     enum PhraseHighlightStyle {
         /// 相关查询的命中句：只做临时底色，不写入正文。
@@ -74,6 +75,10 @@ final class EditorController: NSObject, ObservableObject {
     var onAddSelectionToAI: (() -> Void)?
     /// 选区浮签的「相关查询」。未设置时浮签不显示该按钮。
     var onRelatedQuery: (() -> Void)? {
+        didSet { wireSelectionPrompt() }
+    }
+    /// 右键「添加出处…」：打开出处选择器。
+    var onPickCitation: (() -> Void)? {
         didSet { wireSelectionPrompt() }
     }
 
@@ -147,6 +152,9 @@ final class EditorController: NSObject, ObservableObject {
         }
         textView?.onSelectionPromptRelatedQuery = closure
         textView?.onContextMenuRelatedQuery = closure
+        textView?.onContextMenuPickCitation = onPickCitation == nil ? nil : { [weak self] in
+            self?.onPickCitation?()
+        }
     }
 
     func detach() {
@@ -686,6 +694,49 @@ final class EditorController: NSObject, ObservableObject {
     @discardableResult
     func insertPendingSourceMarker() -> Bool {
         insertCitation(CitationResolver.pending())
+    }
+
+    /// 按文档阅读顺序重排正文里的 `[n]` 标记文本（保留引用载荷、其他样式与选区）。
+    /// 编号是派生值：只在显示文本上投影，不改引用仓；无变化时立即返回，不产生额外文档事件。
+    func applyCitationNumbers(_ numbering: CitationNumbering) {
+        guard !numbering.isEmpty, !isApplyingCitationNumbers,
+              let tv = textView, let storage = tv.textStorage, storage.length > 0 else { return }
+        var edits: [(range: NSRange, label: String, attrs: [NSAttributedString.Key: Any])] = []
+        let full = NSRange(location: 0, length: storage.length)
+        let ns = storage.string as NSString
+        storage.enumerateAttribute(.qwCitationPayload, in: full, options: []) { value, range, _ in
+            guard let data = value as? Data,
+                  let citation = try? JSONCoding.decode(CitationRef.self, from: data),
+                  citation.isNumbered,
+                  let refID = citation.refID,
+                  let number = numbering.number(for: refID) else { return }
+            let label = "[\(number)]"
+            guard ns.substring(with: range) != label else { return }
+            var updated = citation
+            updated.label = label
+            var attrs = storage.attributes(at: range.location, effectiveRange: nil)
+            if let encoded = try? JSONCoding.encode(updated) { attrs[.qwCitationPayload] = encoded }
+            edits.append((range, label, attrs))
+        }
+        guard !edits.isEmpty else { return }
+        let oldSelection = tv.selectedRange()
+        isApplyingCitationNumbers = true
+        storage.beginEditing()
+        for edit in edits.reversed() {
+            storage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.label, attributes: edit.attrs))
+        }
+        storage.endEditing()
+        isApplyingCitationNumbers = false
+        var delta = 0
+        for edit in edits where edit.range.upperBound <= oldSelection.location {
+            delta += (edit.label as NSString).length - edit.range.length
+        }
+        let total = storage.length
+        let newLoc = min(max(0, oldSelection.location + delta), total)
+        let newLength = min(max(0, oldSelection.length), total - newLoc)
+        tv.setSelectedRange(NSRange(location: newLoc, length: newLength))
+        docRevision += 1
+        handleTextChange()
     }
 
     /// 资料改名后，原位更新正文里指向它的引用标签（保留摘录、哈希与定位）。

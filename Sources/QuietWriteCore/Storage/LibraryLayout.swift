@@ -93,6 +93,8 @@ public struct LibraryLayout: Sendable {
                       : root.appendingPathComponent("index.sqlite")
     }
     public var settingsURL: URL { root.appendingPathComponent("settings.json") }
+    /// 库级引用仓：写作项目与资料库共用，与具体工程解耦。
+    public var citationDir: URL { root.appendingPathComponent("引用", isDirectory: true) }
 
     /// 写作项目目录。工程包内项目文件夹使用可读名称，按 `project.json` 中的稳定 id 反向定位。
     public func projectDir(_ id: String) -> URL {

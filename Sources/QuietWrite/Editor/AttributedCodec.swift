@@ -295,7 +295,13 @@ enum AttributedCodec {
         for run in runs {
             if let citation = run.attrs?.citation {
                 let fallback = run.text.isEmpty ? citation.label : run.text
-                let label = citation.noteID.isEmpty ? fallback : (citationLabels[citation.noteID].flatMap { $0.isEmpty ? nil : $0 } ?? fallback)
+                let rawLabel: String
+                if citation.isNumbered {
+                    rawLabel = citation.label.isEmpty ? "[?]" : citation.label
+                } else {
+                    rawLabel = citation.noteID.isEmpty ? fallback : (citationLabels[citation.noteID].flatMap { $0.isEmpty ? nil : $0 } ?? fallback)
+                }
+                let label = rawLabel
                 var attrs = citationAttributes(style: style, settings: settings, theme: theme, paragraphID: paragraph.id, sectionID: sectionID, citation: citation, alignment: paragraph.alignment)
                 attrs[.font] = FontLibrary.font(name: settings.fontName, size: size, bold: style.isHeading, italic: false)
                 if let ps = baseAttrs[.paragraphStyle] { attrs[.paragraphStyle] = ps }
@@ -318,7 +324,8 @@ enum AttributedCodec {
         }
     }
 
-    static func build(merged: MergedDoc, settings: AppSettings, theme: AppTheme, assetsDir: URL? = nil, volumeLabels: [String: String] = [:], maxColumnWidth: CGFloat? = nil, citationLabels: [String: String] = [:]) -> NSAttributedString {
+    static func build(merged rawMerged: MergedDoc, settings: AppSettings, theme: AppTheme, assetsDir: URL? = nil, volumeLabels: [String: String] = [:], maxColumnWidth: CGFloat? = nil, citationLabels: [String: String] = [:]) -> NSAttributedString {
+        let merged = CitationProjection.applying(CitationProjection.numbering(in: rawMerged), to: rawMerged)
         let result = NSMutableAttributedString()
         let paragraphs = merged.paragraphs
         let typo = EditorTypography(settings: settings)

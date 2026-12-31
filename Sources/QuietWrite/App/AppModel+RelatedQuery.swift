@@ -150,27 +150,19 @@ extension AppModel {
 
     // MARK: - Actions on a hit
 
-    /// 把命中句留作候选（P2 起迁入库级引用仓；此处先沿用写作支撑的候选列表）。
+    /// 把命中句留作候选：进入库级引用仓的原子列表（按资料 + 摘录去重）。
     func saveRelatedCandidate(_ hit: RetrievedSnippet) {
         let excerpt = hit.hitSentence.isEmpty ? hit.text : hit.hitSentence
         let trimmed = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let sectionID = currentWritingSectionID ?? ""
-        let hash = CitationExcerpt.hash(trimmed)
-        let exists = support.candidates.contains {
-            $0.noteID == hit.noteID && $0.excerptHash == hash && $0.sectionID == sectionID
-        }
-        if exists {
+        guard let made = CitationExcerpt.make(from: trimmed) else { return }
+        if citations.atom(forNoteID: hit.noteID, excerpt: made.excerpt) != nil {
             setStatus(L("这条已经留作候选。"))
             return
         }
-        updateSupport { file in
-            file.candidates.append(SupportCandidate(noteID: hit.noteID,
-                                                    excerpt: trimmed,
-                                                    excerptHash: hash,
-                                                    locator: hit.locator,
-                                                    sectionID: sectionID))
-        }
+        _ = ensureAtom(noteID: hit.noteID,
+                       excerpt: made.excerpt,
+                       locator: hit.locator,
+                       sectionID: currentWritingSectionID)
         setStatus(L("已留作候选。"))
     }
 
@@ -183,18 +175,9 @@ extension AppModel {
                 self.setStatus(L("请先回到正文再引用。"))
                 return
             }
-            let editor = self.editor
-            let sel = editor.selectedRange()
-            if sel.length > 0 {
-                editor.jump(toUTF16: sel.location + sel.length, length: 0)
-            }
-            if let note = self.notes.first(where: { $0.id == hit.noteID }) ?? self.researchStore.load(id: hit.noteID) {
-                if editor.insertCitation(note, excerpt: excerpt, locator: hit.locator) {
-                    self.setStatus(L("已引用到正文。"))
-                }
-            } else {
-                self.setStatus(L("找不到这条资料。"))
-            }
+            let sel = self.editor.selectedRange()
+            let at = sel.length > 0 ? sel.location + sel.length : nil
+            _ = self.insertCitationReference(noteID: hit.noteID, excerpt: excerpt, locator: hit.locator, at: at)
         }
         if relatedReturnContext != nil {
             returnFromRelatedSource(completion: insert)

@@ -246,6 +246,9 @@ final class AppModel: ObservableObject {
     private var indexService: IndexService?
     /// 当前作品的写作支撑（候选摘录与作者约定），真源是 `写作/<书名>/support.json`。
     @Published var support: WritingSupportFile = WritingSupportFile()
+    /// 库级引用仓（原子、引用、规则、来源作品），真源是工程包内的 `引用/` 目录。
+    @Published var citations: CitationWorkspace = CitationWorkspace()
+    @Published var citationPickerRequest: CitationPickerRequest? = nil
 
     var currentSessionIDs: [String] = []
     private var snapshotTakenThisSession = false
@@ -371,6 +374,9 @@ final class AppModel: ObservableObject {
         }
         editor.onRelatedQuery = { [weak self] in
             self?.askRelatedQueryFromSelection()
+        }
+        editor.onPickCitation = { [weak self] in
+            self?.openCitationPicker()
         }
 
         noteEditor.onDocumentChanged = { [weak self] merged in
@@ -675,6 +681,8 @@ final class AppModel: ObservableObject {
         projectStore = nil
         currentProject = nil
         support = WritingSupportFile()
+        citations = CitationWorkspace()
+        citationPickerRequest = nil
         clearRelatedQuery()
         relatedReturnContext = nil
         outline = []
@@ -817,6 +825,9 @@ final class AppModel: ObservableObject {
             self.researchProjects = loadedResearch
             self.notes = (try? researchStore.loadAll()) ?? []
             let initialIssues = researchStore.loadIssues
+            let citationLoad = CitationStore(layout: layout).load()
+            self.citations = citationLoad.workspace
+            let citationIssues = citationLoad.issues
             let researchID = Self.resolveResearchID(preferred: settings.lastResearchProjectID, projects: loadedResearch)
             self.currentResearchID = researchID
             self.researchFolders = researchStore.folders(inProject: researchID)
@@ -842,6 +853,7 @@ final class AppModel: ObservableObject {
                 openProject(id: first.id)
             }
             if !initialIssues.isEmpty { reportStorageIssues(initialIssues) }
+            if !citationIssues.isEmpty { reportStorageIssues(citationIssues) }
             if announce && (currentProject != nil || projects.isEmpty) {
                 statusText = LF("已打开工程「%@」", info.name)
             }
@@ -1011,9 +1023,23 @@ final class AppModel: ObservableObject {
             // 先完整读取并校验，成功后再切换状态，避免损坏项目把当前工作区留在半切换状态。
             let info = try store.readInfo()
             let loadedOutline = try store.loadOutline()
-            let loadedDocs = store.loadAllDocs(outline: loadedOutline)
+            var loadedDocs = store.loadAllDocs(outline: loadedOutline)
             let loadedSupport = store.loadSupport()
             let docIssues = store.loadIssues
+            // 旧数据迁移：写作支撑候选 → 原子；正文里的旧式引用 → 原子 + 引用（每个项目只升级一次）。
+            var citationWorkspace = citations
+            let upgradedSections = CitationMigration.migrateProject(support: loadedSupport,
+                                                                    docs: &loadedDocs,
+                                                                    sectionIDs: OutlineTree.sectionIDs(in: loadedOutline),
+                                                                    projectID: id,
+                                                                    workspace: &citationWorkspace)
+            if citationWorkspace != citations {
+                citations = citationWorkspace
+                saveCitations()
+                for sid in upgradedSections {
+                    if let doc = loadedDocs[sid] { try? store.saveDoc(doc, sectionID: sid) }
+                }
+            }
             projectStore = store
             currentProject = info
             editor.assetsDir = store.assetsDir
@@ -1549,6 +1575,7 @@ final class AppModel: ObservableObject {
         for (sid, doc) in split {
             sectionDocs[sid] = doc
         }
+        editor.applyCitationNumbers(CitationProjection.numbering(in: merged))
         statusText = L("正在保存…")
         scheduleSave()
     }
@@ -2132,6 +2159,10 @@ final class AppModel: ObservableObject {
 
     /// 点击正文里的引用：定位到资料中的摘录；来源缺失或已改动时保留快照并如实提示。
     func openCitation(_ citation: CitationRef) {
+        if let refID = citation.refID, !refID.isEmpty {
+            openNumberedCitation(refID: refID)
+            return
+        }
         if citation.isPending {
             statusText = L("这一处还缺出处")
             return

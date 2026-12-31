@@ -86,8 +86,8 @@ struct RelatedQueryAppTests {
                                        contextAfter: "需要保护。")
         model.saveRelatedCandidate(snippet)
         model.saveRelatedCandidate(snippet)
-        #expect(model.support.candidates.count == 1)
-        #expect(model.support.candidates.first?.noteID == "n1")
-        #expect(model.support.candidates.first?.excerpt == "注意力是稀缺资源。")
+        #expect(model.citations.atoms.count == 1)
+        #expect(model.citations.atoms.first?.noteID == "n1")
+        #expect(model.citations.atoms.first?.excerpt == "注意力是稀缺资源。")
     }
 }
