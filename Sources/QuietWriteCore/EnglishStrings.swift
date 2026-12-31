@@ -402,6 +402,59 @@ public enum EnglishStrings {
         "%d 份": "%d saved",
         "本节目标 %d 字": "Section Goal: %d words",
         "%d%%": "%d%%",
+
+        // 手边文献直引
+        "引用手边文献…": "Cite External Source…",
+        "引用手边文献": "Cite External Source",
+        "手边文献": "External Source",
+        "手边文献出处": "External Source Details",
+        "不用先写进资料，直接录入书名与页码引用": "Enter the book details and page directly, without creating a research note first",
+        "手边有书、网页或纸质材料时，直接录出处并插入编号，不用先写进资料。":
+            "Quoting from a book, webpage, or print source? Enter its details and insert a citation without creating a research note first.",
+        "原句或摘录（选填）": "Quoted Passage (optional)",
+        "可留空：只引书目（如「参见[3]」）时不需要原句。":
+            "Leave empty for a bibliographic-only citation such as \"see [3]\".",
+        "页码 / 章节（选填）": "Page / Section (optional)",
+        "如 42": "e.g. 42",
+        "类型": "Type",
+        "书目信息": "Bibliographic Details",
+        "书名 / 题名 *": "Book / Title *",
+        "如 娱乐至死": "e.g. Amusing Ourselves to Death",
+        "作者（逗号分隔）": "Authors (comma-separated)",
+        "如 尼尔·波兹曼": "e.g. Neil Postman",
+        "出版社": "Publisher",
+        "如 中信出版社": "e.g. CITIC Press",
+        "年份": "Year",
+        "如 2015": "e.g. 2015",
+        "ISBN": "ISBN",
+        "DOI": "DOI",
+        "同时存为资料笔记（可选）": "Also save as a research note (optional)",
+        "方便以后做相关查询、喂给 AI；不勾选也不会影响引用与参考文献。":
+            "Useful for related queries and AI context; the citation and bibliography work either way.",
+        "出处保存在工程引用仓，正文里的编号随文字一起移动、复制、粘贴，不需要先建资料也不会丢。":
+            "The source is saved in the project citation store. The number travels with the text when moved, copied, or pasted — no research note required.",
+        "粘贴一行参考文献，自动识别字段": "Paste a reference line to fill in the fields",
+        "如 尼尔·波兹曼. 娱乐至死[M]. 中信出版社, 2015.":
+            "e.g. Postman, N. Amusing Ourselves to Death. CITIC Press, 2015.",
+        "AI 识别": "Parse with AI",
+        "识别中…": "Parsing…",
+        "请先粘贴一行参考文献或书名。": "Paste a reference line or a book title first.",
+        "还没有配置 AI 模型，请手动填写书目信息。": "No AI model is configured; please fill in the details manually.",
+        "请解析这条参考文献：「%@」。输出字段：title、authors（字符串数组）、translators（字符串数组）、publisher、year、edition、isbn、doi、kind（book/journal/web/other）、site、url、accessDate。":
+            "Parse this reference: \"%@\". Output fields: title, authors (string array), translators (string array), publisher, year, edition, isbn, doi, kind (book/journal/web/other), site, url, accessDate.",
+        "没有识别出书目字段，请手动填写。": "No bibliographic fields were recognized; please fill them in manually.",
+        "已预填识别结果，请逐项核对后点「确认引用」。": "Fields are pre-filled — review them and click \"Cite\".",
+        "确认引用": "Cite",
+        "请至少填写书名或题名。": "Please enter at least a book or title.",
+        "已引用《%@》，并把摘录存进资料库。": "Cited \"%@\" and saved the excerpt to your research notes.",
+        "已引用《%@》，出处保存在工程引用仓里。": "Cited \"%@\"; the source is saved in the project citation store.",
+        "存为资料笔记失败：%@": "Failed to save as a research note: %@",
+        "引用摘录": "Quoted Passage",
+        "（书目级引用，未录入原句）": "(Bibliographic citation, no passage recorded)",
+        "找不到这条来源作品，正文编号仍保留。": "Source not found; the citation number in the text is kept.",
+        "存为资料笔记": "Save as Research Note",
+        "第 %@ 页": "p. %@",
+        "编辑书目": "Edit Details",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

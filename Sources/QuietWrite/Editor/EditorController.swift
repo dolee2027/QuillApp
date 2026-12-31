@@ -81,6 +81,10 @@ final class EditorController: NSObject, ObservableObject {
     var onPickCitation: (() -> Void)? {
         didSet { wireSelectionPrompt() }
     }
+    /// 右键「引用手边文献…」：直接录入书名与页码，不依赖资料笔记。
+    var onExternalCitation: (() -> Void)? {
+        didSet { wireSelectionPrompt() }
+    }
     /// 资料里把所选文字留作候选。
     var onSaveSelectionAsCandidate: (() -> Void)? {
         didSet { wireSelectionPrompt() }
@@ -158,6 +162,9 @@ final class EditorController: NSObject, ObservableObject {
         textView?.onContextMenuRelatedQuery = closure
         textView?.onContextMenuPickCitation = onPickCitation == nil ? nil : { [weak self] in
             self?.onPickCitation?()
+        }
+        textView?.onContextMenuExternalCitation = onExternalCitation == nil ? nil : { [weak self] in
+            self?.onExternalCitation?()
         }
         let saveCandidate: (() -> Void)? = onSaveSelectionAsCandidate == nil ? nil : { [weak self] in
             self?.onSaveSelectionAsCandidate?()

@@ -267,6 +267,10 @@ final class AppModel: ObservableObject {
     /// 规则文本防抖落盘任务。
     var citationRulesSaveTask: Task<Void, Never>? = nil
     @Published var bibliographyRequest: BibliographyRequest? = nil
+    /// 「引用手边文献」录入表：不依赖资料笔记，出处直接进工程引用仓。
+    @Published var externalCitationSheetVisible = false
+    /// 点击手边文献 `[n]` 时展示的出处卡片。
+    @Published var externalCitationDetail: ExternalCitationDetail? = nil
 
     var currentSessionIDs: [String] = []
     private var snapshotTakenThisSession = false
@@ -396,6 +400,9 @@ final class AppModel: ObservableObject {
         editor.onPickCitation = { [weak self] in
             self?.openCitationPicker()
         }
+        editor.onExternalCitation = { [weak self] in
+            self?.openExternalCitationSheet()
+        }
 
         noteEditor.onDocumentChanged = { [weak self] merged in
             self?.noteEditorProduced(merged)
@@ -422,6 +429,9 @@ final class AppModel: ObservableObject {
         }
         noteEditor.onPickCitation = { [weak self] in
             self?.openCitationPicker()
+        }
+        noteEditor.onExternalCitation = { [weak self] in
+            self?.openExternalCitationSheet()
         }
         noteEditor.onSaveSelectionAsCandidate = { [weak self] in
             self?.saveSelectedNoteTextAsCandidate()
@@ -2263,6 +2273,13 @@ final class AppModel: ObservableObject {
             }
         case .legacy:
             openNote(id: citation.noteID)
+        case .bibliographic:
+            externalCitationDetail = ExternalCitationDetail(
+                atomID: citation.refID ?? "",
+                sourceID: citation.sourceID ?? "",
+                excerpt: citation.excerpt ?? "",
+                page: citation.locator?.page ?? ""
+            )
         }
     }
 

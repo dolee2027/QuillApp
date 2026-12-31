@@ -158,6 +158,9 @@ extension AppModel {
 
     private func label(for raw: RawCitation) -> String {
         if raw.citation.isPending { return raw.citation.label }
+        if let sourceID = raw.citation.sourceID, !sourceID.isEmpty, raw.citation.noteID.isEmpty {
+            return citationDisplayTitle(for: raw.citation)
+        }
         if let note = raw.note { return CitationResolver.displayLabel(for: note) }
         return raw.citation.label
     }

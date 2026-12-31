@@ -53,6 +53,12 @@ struct RootView: View {
         .sheet(item: $model.bibliographyRequest) { request in
             BibliographyDialog(request: request).environmentObject(model)
         }
+        .sheet(isPresented: $model.externalCitationSheetVisible) {
+            ExternalCitationSheet().environmentObject(model)
+        }
+        .sheet(item: $model.externalCitationDetail) { detail in
+            ExternalCitationDetailView(detail: detail).environmentObject(model)
+        }
         .overlay(alignment: .topLeading) {
             if let tip = model.hoverTip {
                 Text(tip.text)

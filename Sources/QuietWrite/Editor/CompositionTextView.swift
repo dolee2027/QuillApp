@@ -70,6 +70,7 @@ final class CompositionTextView: NSTextView {
     var onContextMenuAddSelectionToAI: (() -> Void)?
     var onContextMenuRelatedQuery: (() -> Void)?
     var onContextMenuPickCitation: (() -> Void)?
+    var onContextMenuExternalCitation: (() -> Void)?
     /// 资料里选中一段文字后：把所选原文留作候选。
     var onContextMenuSaveCandidate: (() -> Void)?
     /// 鼠标拖选后浮签上的动作。
@@ -1042,6 +1043,11 @@ final class CompositionTextView: NSTextView {
         pickItem.isEnabled = hasText && onContextMenuPickCitation != nil && qwSettings.enableCitation
         menu.addItem(pickItem)
 
+        let externalItem = NSMenuItem(title: L("引用手边文献…"), action: #selector(qwMenuExternalCitation(_:)), keyEquivalent: "")
+        externalItem.target = self
+        externalItem.isEnabled = onContextMenuExternalCitation != nil && qwSettings.enableCitation
+        menu.addItem(externalItem)
+
         if hasSelection, onContextMenuSaveCandidate != nil, qwSettings.enableCitation {
             let candidateItem = NSMenuItem(title: L("把所选留作候选"), action: #selector(qwMenuSaveCandidate(_:)), keyEquivalent: "")
             candidateItem.target = self
@@ -1172,6 +1178,11 @@ final class CompositionTextView: NSTextView {
     @objc private func qwMenuPickCitation(_ sender: NSMenuItem) {
         window?.makeFirstResponder(self)
         onContextMenuPickCitation?()
+    }
+
+    @objc private func qwMenuExternalCitation(_ sender: NSMenuItem) {
+        window?.makeFirstResponder(self)
+        onContextMenuExternalCitation?()
     }
 
     @objc private func qwMenuSaveCandidate(_ sender: NSMenuItem) {
