@@ -612,6 +612,13 @@ final class EditorController: NSObject, ObservableObject {
 
     func handleTextChange() {
         guard let tv = textView else { return }
+        // 每次文字变化（输入、删除、撤销、粘贴）都按当前阅读顺序同步编号：
+        // 删除一条引用后，后面的编号会立即跟着重排；不依赖上层保存回调。
+        if !isApplyingCitationNumbers,
+           let storage = tv.textStorage, storage.length > 0 {
+            let merged = AttributedCodec.extract(from: storage, sectionIDs: currentSectionIDs, defaultSectionID: defaultSectionID)
+            _ = applyCitationNumberingEdits(CitationProjection.numbering(in: merged))
+        }
         clearPhraseHighlight()
         refreshDerived()
         docRevision += 1
@@ -753,44 +760,90 @@ final class EditorController: NSObject, ObservableObject {
     /// 按文档阅读顺序重排正文里的 `[n]` 标记文本（保留引用载荷、其他样式与选区）。
     /// 编号是派生值：只在显示文本上投影，不改引用仓；无变化时立即返回，不产生额外文档事件。
     func applyCitationNumbers(_ numbering: CitationNumbering) {
-        guard !numbering.isEmpty, !isApplyingCitationNumbers,
-              let tv = textView, let storage = tv.textStorage, storage.length > 0 else { return }
-        var edits: [(range: NSRange, label: String, attrs: [NSAttributedString.Key: Any])] = []
+        guard !isApplyingCitationNumbers else { return }
+        guard applyCitationNumberingEdits(numbering) else { return }
+        docRevision += 1
+        handleTextChange()
+    }
+
+    /// 只改文本存储、不递归通知：修正过期的 `[n]` 文本，并把被删残的引用标记还原成普通文字，
+    /// 这样在编号上按退格删除不会被重编号逻辑“补回去”，删掉一条后其余编号也会继续重排。
+    private func applyCitationNumberingEdits(_ initialNumbering: CitationNumbering) -> Bool {
+        guard let tv = textView, let storage = tv.textStorage, storage.length > 0 else { return false }
         let full = NSRange(location: 0, length: storage.length)
         let ns = storage.string as NSString
+        var broken: [NSRange] = []
+        var candidates: [(range: NSRange, citation: CitationRef, text: String)] = []
         storage.enumerateAttribute(.qwCitationPayload, in: full, options: []) { value, range, _ in
             guard let data = value as? Data,
                   let citation = try? JSONCoding.decode(CitationRef.self, from: data),
                   citation.isNumbered,
-                  let refID = citation.refID,
-                  let number = numbering.number(for: refID) else { return }
-            let label = "[\(number)]"
-            guard ns.substring(with: range) != label else { return }
-            var updated = citation
-            updated.label = label
-            var attrs = storage.attributes(at: range.location, effectiveRange: nil)
-            if let encoded = try? JSONCoding.encode(updated) { attrs[.qwCitationPayload] = encoded }
-            edits.append((range, label, attrs))
+                  let refID = citation.refID, !refID.isEmpty else { return }
+            let text = ns.substring(with: range)
+            if Self.isIntactCitationLabel(text) || (!text.isEmpty && text == citation.label) {
+                candidates.append((range, citation, text))
+            } else if range.length > 0 {
+                broken.append(range)
+            }
         }
-        guard !edits.isEmpty else { return }
+
         let oldSelection = tv.selectedRange()
+        var numbering = initialNumbering
+        var labelEdits: [(range: NSRange, label: String, attrs: [NSAttributedString.Key: Any])] = []
         isApplyingCitationNumbers = true
         storage.beginEditing()
-        for edit in edits.reversed() {
-            storage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.label, attributes: edit.attrs))
+        if !broken.isEmpty {
+            for range in broken.reversed() {
+                let text = ns.substring(with: range)
+                let current = storage.attributes(at: range.location, effectiveRange: nil)
+                let style = AttributedCodec.style(from: current)
+                let paraID = (current[.qwParagraphID] as? String) ?? IDGen.new("p")
+                let sectionID = (current[.qwSectionID] as? String) ?? defaultSectionID
+                var plain = AttributedCodec.typingAttributes(style: style, sectionID: sectionID,
+                                                             settings: currentSettings, theme: currentTheme,
+                                                             paragraphID: paraID)
+                if let ps = current[.paragraphStyle] { plain[.paragraphStyle] = ps }
+                if let font = current[.font] { plain[.font] = font }
+                storage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: plain))
+            }
+            // 残缺标记已不算引用，按剩余引用重新派生编号。
+            let merged = AttributedCodec.extract(from: storage, sectionIDs: currentSectionIDs, defaultSectionID: defaultSectionID)
+            numbering = CitationProjection.numbering(in: merged)
+        }
+        if !numbering.isEmpty {
+            for item in candidates {
+                guard let refID = item.citation.refID,
+                      let number = numbering.number(for: refID) else { continue }
+                let label = "[\(number)]"
+                guard item.text != label || item.citation.label != label else { continue }
+                var updated = item.citation
+                updated.label = label
+                var attrs = storage.attributes(at: item.range.location, effectiveRange: nil)
+                if let encoded = try? JSONCoding.encode(updated) { attrs[.qwCitationPayload] = encoded }
+                labelEdits.append((item.range, label, attrs))
+            }
+            for edit in labelEdits.reversed() {
+                storage.replaceCharacters(in: edit.range, with: NSAttributedString(string: edit.label, attributes: edit.attrs))
+            }
         }
         storage.endEditing()
         isApplyingCitationNumbers = false
+        guard !broken.isEmpty || !labelEdits.isEmpty else { return false }
         var delta = 0
-        for edit in edits where edit.range.upperBound <= oldSelection.location {
+        for edit in labelEdits where edit.range.upperBound <= oldSelection.location {
             delta += (edit.label as NSString).length - edit.range.length
         }
         let total = storage.length
         let newLoc = min(max(0, oldSelection.location + delta), total)
         let newLength = min(max(0, oldSelection.length), total - newLoc)
         tv.setSelectedRange(NSRange(location: newLoc, length: newLength))
-        docRevision += 1
-        handleTextChange()
+        return true
+    }
+
+    private static func isIntactCitationLabel(_ text: String) -> Bool {
+        guard text.count >= 3, text.first == "[", text.last == "]" else { return false }
+        let digits = text.dropFirst().dropLast()
+        return !digits.isEmpty && digits.allSatisfy { $0.isASCII && $0.isNumber }
     }
 
     /// 资料改名后，原位更新正文里指向它的引用标签（保留摘录、哈希与定位）。

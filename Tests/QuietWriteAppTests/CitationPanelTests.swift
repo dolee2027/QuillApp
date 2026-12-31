@@ -282,6 +282,97 @@ struct CitationPanelTests {
         #expect(!model.candidateAtomsInWarehouse.contains { $0.id == atom.id })
     }
 
+    @Test func deletingCitationRenumbersRemaining() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let (_, sid) = try openTestProject(host)
+        model.selectSection(sid)
+        model.notes = [Note(id: "n1", title: "资料", body: "甲。乙。丙。")]
+        let a1 = try #require(model.ensureAtom(noteID: "n1", excerpt: "甲。", sectionID: sid))
+        let a2 = try #require(model.ensureAtom(noteID: "n1", excerpt: "乙。", sectionID: sid))
+        let a3 = try #require(model.ensureAtom(noteID: "n1", excerpt: "丙。", sectionID: sid))
+        let r1 = try #require(model.ensureReference(atomID: a1.id))
+        let r2 = try #require(model.ensureReference(atomID: a2.id))
+        let r3 = try #require(model.ensureReference(atomID: a3.id))
+        model.sectionDocs[sid] = RichDoc(paragraphs: [
+            Paragraph(id: "p1", style: .body, runs: [TextRun(text: "一"), numberedMarker(refID: r1.id, label: "[1]", excerpt: "甲。"), TextRun(text: "。")]),
+            Paragraph(id: "p2", style: .body, runs: [TextRun(text: "二"), numberedMarker(refID: r2.id, label: "[2]", excerpt: "乙。"), TextRun(text: "。")]),
+            Paragraph(id: "p3", style: .body, runs: [TextRun(text: "三"), numberedMarker(refID: r3.id, label: "[3]", excerpt: "丙。"), TextRun(text: "。")]),
+        ])
+        model.openSession(sectionIDs: [sid], selected: sid)
+        let tv = makeEditorTextView()
+        tv.allowsUndo = true
+        tv.isRichText = true
+        tv.configure(settings: model.settings, theme: model.theme)
+        let coordinator = EditorView.Coordinator(controller: model.editor)
+        coordinator.lastSettings = model.settings
+        coordinator.lastTheme = model.theme
+        tv.delegate = coordinator
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 800),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = tv
+        window.makeFirstResponder(tv)
+        model.editor.attach(textView: tv, container: EditorContainerView())
+        #expect(tv.string.contains("一[1]。"))
+        let range = (tv.string as NSString).range(of: "[1]")
+        #expect(range.location != NSNotFound)
+        tv.setSelectedRange(range)
+        tv.deleteBackward(nil)
+        #expect(tv.string.contains("二[1]。"))
+        #expect(tv.string.contains("三[2]。"))
+        #expect(!tv.string.contains("[3]"))
+    }
+
+    @Test func partialDeletionOfCitationMarkerRemovesLinkAndRenumbers() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let (_, sid) = try openTestProject(host)
+        model.selectSection(sid)
+        model.notes = [Note(id: "n1", title: "资料", body: "甲。乙。丙。")]
+        let a1 = try #require(model.ensureAtom(noteID: "n1", excerpt: "甲。", sectionID: sid))
+        let a2 = try #require(model.ensureAtom(noteID: "n1", excerpt: "乙。", sectionID: sid))
+        let a3 = try #require(model.ensureAtom(noteID: "n1", excerpt: "丙。", sectionID: sid))
+        let r1 = try #require(model.ensureReference(atomID: a1.id))
+        let r2 = try #require(model.ensureReference(atomID: a2.id))
+        let r3 = try #require(model.ensureReference(atomID: a3.id))
+        model.sectionDocs[sid] = RichDoc(paragraphs: [
+            Paragraph(id: "p1", style: .body, runs: [TextRun(text: "一"), numberedMarker(refID: r1.id, label: "[1]", excerpt: "甲。"), TextRun(text: "。")]),
+            Paragraph(id: "p2", style: .body, runs: [TextRun(text: "二"), numberedMarker(refID: r2.id, label: "[2]", excerpt: "乙。"), TextRun(text: "。")]),
+            Paragraph(id: "p3", style: .body, runs: [TextRun(text: "三"), numberedMarker(refID: r3.id, label: "[3]", excerpt: "丙。"), TextRun(text: "。")]),
+        ])
+        model.openSession(sectionIDs: [sid], selected: sid)
+        let tv = makeEditorTextView()
+        tv.allowsUndo = true
+        tv.isRichText = true
+        tv.configure(settings: model.settings, theme: model.theme)
+        let coordinator = EditorView.Coordinator(controller: model.editor)
+        coordinator.lastSettings = model.settings
+        coordinator.lastTheme = model.theme
+        tv.delegate = coordinator
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 800),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = tv
+        window.makeFirstResponder(tv)
+        model.editor.attach(textView: tv, container: EditorContainerView())
+
+        let marker = (tv.string as NSString).range(of: "[2]")
+        #expect(marker.location != NSNotFound)
+        tv.setSelectedRange(NSRange(location: marker.upperBound, length: 0))
+        tv.deleteBackward(nil)
+        // 退格删掉 ] 后不会把标记“补回去”：这条引用立即失效，后面的 [3] 重排为 [2]。
+        #expect(tv.string.contains("三[2]。"))
+        #expect(!tv.string.contains("三[3]。"))
+        tv.deleteBackward(nil)
+        tv.deleteBackward(nil)
+        #expect(tv.string.contains("二。"))
+        #expect(tv.string.contains("一[1]。"))
+        #expect(tv.string.contains("三[2]。"))
+    }
+
     @Test func movingOrPastingCitationKeepsLinkActive() throws {
         let host = makeHost()
         defer { host.cleanup() }
