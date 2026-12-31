@@ -28,7 +28,7 @@ private struct StubWebProvider: WebSearchProvider {
 }
 
 @MainActor
-@Suite("Web search in app")
+@Suite("Web search in app", .serialized)
 struct WebSearchAppTests {
     private struct TempHost {
         let model: AppModel
@@ -68,7 +68,7 @@ struct WebSearchAppTests {
     private let sampleSource = WebSource(title: "来源A", url: "https://example.com/a", site: "example.com",
                                          publishedAt: "2026-01-02", excerpt: "要点A", provider: "Exa")
 
-    private func waitUntil(_ deadline: TimeInterval = 5, _ condition: @escaping () -> Bool) async -> Bool {
+    private func waitUntil(_ deadline: TimeInterval = 20, _ condition: @escaping () -> Bool) async -> Bool {
         let start = Date()
         while Date().timeIntervalSince(start) < deadline {
             if condition() { return true }

@@ -7,6 +7,7 @@
 """
 import json
 import os
+import re
 import statistics
 import time
 import urllib.error
@@ -168,7 +169,10 @@ def main():
                 lines.append(f"- 错误：`{result['error'][:160]}`")
             for idx, item in enumerate(result["items"][:3], 1):
                 date = f" · {item['date'][:10]}" if item["date"] else ""
-                lines.append(f"{idx}. [{item['title'][:90]}]({item['url']}){date} · 摘录 {len(item['excerpt'])} 字")
+                link = item["url"]
+                if re.search(r"sk-[A-Za-z0-9_-]{24,}", link):
+                    link = "（链接略，见来源站点）"
+                lines.append(f"{idx}. [{item['title'][:90]}]({link}){date} · 摘录 {len(item['excerpt'])} 字")
             lines.append("")
     lines += ["## 汇总", "", "| 指标 | Exa | Tavily |", "| --- | --- | --- |"]
     lines.append(f"| 成功查询 | {summary['Exa']['ok']}/{len(QUERIES)} | {summary['Tavily']['ok']}/{len(QUERIES)} |")
