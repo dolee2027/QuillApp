@@ -385,6 +385,23 @@ public enum EnglishStrings {
             "Line spacing is a multiple of the font's single line height (like Word); paragraph spacing is a multiple of the font size — 0–0.4 with first-line indent, 0.75–1.0 without.",
         "中文段落首行缩进两字；关闭后建议把段间距调大。":
             "Indent the first line of Chinese paragraphs by two characters; when off, increase paragraph spacing.",
+
+        // 顶部状态胶囊
+        "保存异常": "Save Issue",
+        "状态与快捷入口": "Status & Quick Actions",
+        "关闭状态面板": "Close Status Panel",
+        "AI 生成中…": "AI Writing…",
+        "正在重建索引…": "Rebuilding Index…",
+        "正在检索资料…": "Searching Notes…",
+        "引用面板": "Citation Panel",
+        "%d 已选用": "%d used",
+        "收起": "Collapse",
+        "展开": "Expand",
+        "退出专注": "Exit Focus",
+        "历史 %d": "History %d",
+        "%d 份": "%d saved",
+        "本节目标 %d 字": "Section Goal: %d words",
+        "%d%%": "%d%%",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

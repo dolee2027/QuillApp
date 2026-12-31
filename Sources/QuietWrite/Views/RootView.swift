@@ -67,6 +67,9 @@ struct RootView: View {
                     .allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .top) {
+            if !model.isFocusMode { TopIslandDock() }
+        }
         .overlay(alignment: .bottom) {
             if let toast = model.statusToast {
                 StatusToastView(toast: toast)
@@ -78,6 +81,19 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.18), value: model.statusToast)
         .background(WindowAccessor { window in model.configure(window: window) })
         .task { await model.start() }
+    }
+}
+
+/// 顶部中央的深色承托：让系统灵动岛的黑胶囊与窗口顶栏融成一体，不显得突兀。
+private struct TopIslandDock: View {
+    var body: some View {
+        Color(hex: 0x0B0B0B)
+            .frame(width: 132, height: 26)
+            .clipShape(UnevenRoundedRectangle(
+                topLeadingRadius: 0, bottomLeadingRadius: 10,
+                bottomTrailingRadius: 10, topTrailingRadius: 0
+            ))
+            .allowsHitTesting(false)
     }
 }
 
@@ -116,6 +132,210 @@ struct StatusToastView: View {
         .background(RoundedRectangle(cornerRadius: 9).fill(model.theme.floatingBackground.opacity(0.97)))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(model.theme.hairline, lineWidth: 1))
         .shadow(color: .black.opacity(model.theme.isDark ? 0.35 : 0.12), radius: 10, y: 3)
+    }
+}
+
+/// 顶部状态胶囊：常态显示保存状态、字数与历史快照数，点击展开常用入口与进度。
+struct StatusIslandView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var expanded = false
+
+    private var saveInfo: (text: String, color: Color) {
+        if model.noteDraftDirty || model.statusText == L("正在保存…") {
+            return (L("正在保存…"), model.theme.accent)
+        }
+        if model.statusText.hasPrefix(L("保存失败")) || model.statusText.hasPrefix(L("已保存（快照失败")) {
+            return (L("保存异常"), model.theme.aiWarning)
+        }
+        return (L("已自动保存"), model.theme.aiSuccess)
+    }
+
+    private var busyText: String? {
+        if model.isStreamingAI { return L("AI 生成中…") }
+        if model.indexing { return L("正在重建索引…") }
+        if model.relatedQueryLoading { return L("正在检索资料…") }
+        return nil
+    }
+
+    private var historyCount: Int { model.snapshots.count }
+    private var wordCount: Int { model.activeEditor.wordCount }
+
+    var body: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.16)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                if let busyText {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(busyText)
+                } else {
+                    Circle()
+                        .fill(saveInfo.color)
+                        .frame(width: 6, height: 6)
+                    Text(saveInfo.text)
+                    Text("·").foregroundColor(model.theme.secondaryText.opacity(0.55))
+                    Text(LF("%d 字", wordCount))
+                    if !model.isNoteWorkspace {
+                        Text("·").foregroundColor(model.theme.secondaryText.opacity(0.55))
+                        Text(LF("历史 %d", historyCount))
+                    }
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .medium))
+                    .rotationEffect(.degrees(expanded ? 180 : 0))
+            }
+            .font(.system(size: 11))
+            .foregroundColor(model.theme.secondaryText)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(model.theme.floatingBackground.opacity(0.96)))
+            .overlay(Capsule().stroke(model.theme.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .qwTooltip(L("状态与快捷入口"))
+        .overlay(alignment: .topTrailing) {
+            if expanded {
+                islandPanel
+                    .offset(y: 32)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .topTrailing)))
+            }
+        }
+        .onKeyPress(.escape) {
+            if expanded {
+                withAnimation(.easeOut(duration: 0.16)) { expanded = false }
+                return .handled
+            }
+            return .ignored
+        }
+        .zIndex(expanded ? 5 : 0)
+    }
+
+    private var islandPanel: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(saveInfo.color)
+                    .frame(width: 7, height: 7)
+                Text(saveInfo.text)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                Spacer()
+                Text(LF("%d 字", wordCount))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(model.theme.secondaryText)
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) { expanded = false }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(model.theme.secondaryText)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .qwTooltip(L("关闭状态面板"))
+            }
+
+            if !model.isNoteWorkspace,
+               let target = model.selectedNodeID.flatMap({ model.node(id: $0)?.wordTarget }), target > 0 {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(LF("本节目标 %d 字", target))
+                        Spacer()
+                        Text(LF("%d%%", min(100, Int(Double(wordCount) * 100 / Double(target)))))
+                    }
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(model.theme.progressTrack)
+                            Capsule()
+                                .fill(model.theme.accent)
+                                .frame(width: g.size.width * min(1, Double(wordCount) / Double(target)))
+                        }
+                    }
+                    .frame(height: 4)
+                }
+            }
+
+            Divider()
+
+            VStack(spacing: 2) {
+                islandAction(
+                    system: "clock.arrow.circlepath",
+                    title: L("历史快照"),
+                    detail: LF("%d 份", historyCount)
+                ) { model.openSnapshotPanel() }
+
+                if model.settings.enableCitation {
+                    islandAction(
+                        system: "quote.bubble",
+                        title: L("引用面板"),
+                        detail: LF("%d 已选用", model.citationFolderCounts.used)
+                    ) { model.openCitationPanel(.used) }
+                }
+
+                if model.isStreamingAI {
+                    islandAction(
+                        system: "stop.circle",
+                        title: L("停止生成"),
+                        detail: nil,
+                        tint: model.theme.aiWarning
+                    ) { model.stopStreaming() }
+                } else {
+                    islandAction(
+                        system: "text.bubble",
+                        title: L("AI 协作"),
+                        detail: model.aiPanelVisible ? L("收起") : L("展开")
+                    ) { model.toggleAIPanel() }
+                }
+
+                islandAction(
+                    system: model.isFocusMode ? "rectangle.arrowtriangle.2.inward" : "arrow.up.left.and.arrow.down.right",
+                    title: model.isFocusMode ? L("退出专注") : L("专注模式"),
+                    detail: nil
+                ) { model.toggleFocus() }
+            }
+        }
+        .padding(12)
+        .frame(width: 252, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(model.theme.floatingBackground.opacity(0.98)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(model.theme.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(model.theme.isDark ? 0.4 : 0.14), radius: 12, y: 4)
+    }
+
+    private func islandAction(
+        system: String,
+        title: String,
+        detail: String?,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.16)) { expanded = false }
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: system)
+                    .font(.system(size: 12))
+                    .foregroundColor(tint ?? model.theme.accent)
+                    .frame(width: 18)
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundColor(tint ?? model.theme.text)
+                Spacer()
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -525,12 +745,12 @@ struct DocumentToolbar: View {
 
             Spacer(minLength: 0)
 
-            if model.isNoteWorkspace {
-                HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if model.isNoteWorkspace {
                     noteLinksMenu
-                    Text(model.noteDraftDirty ? L("正在保存…") : L("已自动保存"))
-                        .font(.system(size: 11))
-                        .foregroundColor(model.theme.secondaryText)
+                }
+                StatusIslandView()
+                if model.isNoteWorkspace {
                     Button {
                         if let id = model.noteDraft?.id { model.deleteNote(noteID: id) }
                     } label: {
