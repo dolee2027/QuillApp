@@ -1,0 +1,166 @@
+// Copyright 2026 Quill contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Testing
+import AppKit
+@testable import QuietWrite
+import QuietWriteCore
+
+@MainActor
+@Suite("Bibliography flow")
+struct BibliographyAppTests {
+    private struct TempHost {
+        let model: AppModel
+        let root: URL
+        let previousRoot: String?
+
+        func cleanup() {
+            if let previousRoot {
+                UserDefaults.standard.set(previousRoot, forKey: LibraryLayout.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LibraryLayout.defaultsKey)
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    private func makeHost() -> TempHost {
+        _ = NSApplication.shared
+        let previous = UserDefaults.standard.string(forKey: LibraryLayout.defaultsKey)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quill-biblio-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        LibraryLayout.setResolvedRoot(root)
+        return TempHost(model: AppModel(), root: root, previousRoot: previous)
+    }
+
+    private func marker(refID: String, excerpt: String, noteID: String = "n1") -> TextRun {
+        TextRun(text: "[1]",
+                attrs: InlineAttrs(citation: CitationRef(noteID: noteID,
+                                                         label: "[1]",
+                                                         excerpt: excerpt,
+                                                         excerptHash: CitationExcerpt.hash(excerpt),
+                                                         refID: refID)))
+    }
+
+    @Test func planMergesSourcesInReadingOrderAndReusesConfirmed() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [OutlineNode(id: "s1", title: "第一节", kind: .section)]
+        model.notes = [Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。")]
+        let atom = model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: "s1")
+        let ref = model.ensureReference(atomID: atom?.id ?? "")
+        model.sectionDocs = [
+            "s1": RichDoc(paragraphs: [Paragraph(id: "p1", runs: [marker(refID: ref?.id ?? "", excerpt: "注意力是稀缺资源。")])]),
+        ]
+
+        let plan = model.makeBibliographyPlan(for: .sections(["s1"]))
+        #expect(plan.sources.count == 1)
+        #expect(plan.sources[0].title == "深度工作")
+        #expect(plan.sources[0].confirmed == false)
+        #expect(plan.entries.first?.number == 1)
+
+        let preview = model.formattedBibliography(plan: plan, style: .gbt7714)
+        #expect(preview.count == 1)
+        #expect(preview[0].hasPrefix("[1] "))
+        #expect(preview[0].contains("深度工作"))
+        #expect(preview[0].contains("〔待补：作者〕"))
+
+        // 作者核对并确认后写入来源作品；再次生成复用已确认的记录。
+        var confirmed = plan.sources[0]
+        confirmed.authors = ["卡尔·纽波特"]
+        confirmed.publisher = "江西人民出版社"
+        confirmed.year = "2016"
+        let saved = model.confirmSource(confirmed)
+        #expect(saved.confirmed)
+        #expect(model.citations.sources.count == 1)
+
+        let again = model.makeBibliographyPlan(for: .sections(["s1"]))
+        #expect(again.sources[0].confirmed == true)
+        #expect(again.sources[0].year == "2016")
+        #expect(model.formattedBibliography(plan: again, style: .gbt7714)[0] == "[1] 卡尔·纽波特. 深度工作[M]. 江西人民出版社, 2016.")
+    }
+
+    @Test func applyAppendsToSingleSectionAndUpdatesBibliographySection() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [
+            OutlineNode(id: "s1", title: "第一节", kind: .section),
+            OutlineNode(id: "s2", title: "第二节", kind: .section),
+        ]
+        model.notes = [Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。")]
+        let atom = model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: "s1")
+        let ref = model.ensureReference(atomID: atom?.id ?? "")
+        model.sectionDocs = [
+            "s1": RichDoc(paragraphs: [
+                Paragraph(id: "p1", runs: [TextRun(text: "正文"), marker(refID: ref?.id ?? "", excerpt: "注意力是稀缺资源。")]),
+            ]),
+            "s2": RichDoc(paragraphs: [Paragraph(id: "p2", runs: [TextRun(text: "另一节")])]),
+        ]
+
+        // 单小节插入到文末：追加在该节末尾。
+        let singlePlan = model.makeBibliographyPlan(for: .sections(["s1"]))
+        let appended = model.applyBibliography(plan: singlePlan, style: .gbt7714, destination: .appendToEnd, target: BibliographyTarget(id: "unused", title: "", detail: "", kind: .newSection))
+        #expect(appended == "s1")
+        let doc = model.sectionDocs["s1"]
+        #expect(doc?.paragraphs.count == 2)
+        #expect(doc?.paragraphs.last?.text.contains("深度工作") == true)
+
+        // 多小节：写入末尾的「参考文献」小节，自动新建。
+        let projectPlan = model.makeBibliographyPlan(for: .wholeProject)
+        #expect(projectPlan.sources.count == 1)
+        let created = model.applyBibliography(plan: projectPlan, style: .gbt7714, destination: .appendToEnd, target: BibliographyTarget(id: "unused", title: "", detail: "", kind: .newSection))
+        let target = created ?? ""
+        #expect(model.node(id: target)?.title == "参考文献")
+        let referenceDoc = model.sectionDocs[target]
+        #expect(referenceDoc?.paragraphs.first?.text == "参考文献")
+        #expect(referenceDoc?.plainText.contains("深度工作") == true)
+
+        // 再次生成到同一目标：写入指定文档会替换内容而不新增小节。
+        let before = model.outline.count
+        _ = model.applyBibliography(plan: projectPlan, style: .apa, destination: .writeToDocument, target: BibliographyTarget(id: "section:\(target)", title: "参考文献", detail: "", kind: .section(target)))
+        #expect(model.outline.count == before)
+        #expect(model.sectionDocs[target]?.plainText.contains("(2016)") == true || model.sectionDocs[target]?.plainText.contains("〔待补：年份〕") == true)
+    }
+
+    @Test func modelVerificationFillsDraftButDoesNotWriteWithoutConfirmation() async {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let json = #"{"title":"深度工作","authors":["卡尔·纽波特"],"publisher":"江西人民出版社","year":"2016","kind":"book"}"#
+        model.chatProviderOverride = MockChatProvider(responses: [[json]])
+        let source = SourceWork(noteIDs: ["n1"], title: "深度工作", authors: [], kind: .book)
+        let result = await model.verifySourceWithModel(source)
+        let draft = result.draft
+        #expect(draft?.authors == ["卡尔·纽波特"])
+        #expect(draft?.publisher == "江西人民出版社")
+        #expect(draft?.confirmed == false)
+        // 没有作者确认之前，引用仓里没有任何来源作品。
+        #expect(model.citations.sources.isEmpty)
+    }
+
+    @Test func targetDetailsReportExistingContent() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let filled = RichDoc(paragraphs: [Paragraph(style: .body, text: "已有文字")])
+        model.sectionDocs = ["s1": filled]
+        let target = BibliographyTarget(id: "section:s1", title: "一节", detail: "", kind: .section("s1"))
+        #expect(model.bibliographyTargetHasContent(target))
+        let newTarget = BibliographyTarget(id: "new:section", title: "新建", detail: "", kind: .newSection)
+        #expect(model.bibliographyTargetHasContent(newTarget) == false)
+    }
+}

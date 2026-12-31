@@ -368,6 +368,12 @@ struct BinderRow: View {
                 Button(L("新建卷 / 章")) { model.addFolder(parentID: model.parentID(of: row.node.id)) }
             }
             Divider()
+            if model.settings.enableCitation {
+                Button(row.node.kind == .folder ? L("生成此范围的参考文献…") : L("生成此节的参考文献…")) {
+                    let ids = row.node.kind == .section ? [row.node.id] : OutlineTree.sectionIDs(in: row.node.children)
+                    model.openBibliographyDialog(scope: .sections(ids))
+                }
+            }
             Button(L("作为上下文发给 AI")) {
                 model.addOutlineContext(nodeID: row.node.id)
                 model.revealAIPanel()

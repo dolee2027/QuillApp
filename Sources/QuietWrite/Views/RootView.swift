@@ -50,6 +50,9 @@ struct RootView: View {
         .sheet(item: $model.citationPickerRequest) { request in
             CitationPickerView(request: request).environmentObject(model)
         }
+        .sheet(item: $model.bibliographyRequest) { request in
+            BibliographyDialog(request: request).environmentObject(model)
+        }
         .overlay(alignment: .topLeading) {
             if let tip = model.hoverTip {
                 Text(tip.text)

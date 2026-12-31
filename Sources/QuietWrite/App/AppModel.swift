@@ -251,6 +251,7 @@ final class AppModel: ObservableObject {
     @Published var citationPickerRequest: CitationPickerRequest? = nil
     /// 主区域正在显示的引用管理面板；nil 表示正常显示正文/大纲/资料。
     @Published var citationPanelCategory: CitationCategory? = nil
+    @Published var bibliographyRequest: BibliographyRequest? = nil
 
     var currentSessionIDs: [String] = []
     private var snapshotTakenThisSession = false

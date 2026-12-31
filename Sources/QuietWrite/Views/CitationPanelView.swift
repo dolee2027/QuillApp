@@ -33,6 +33,23 @@ struct CitationSidebarView: View {
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
+                    Button {
+                        model.openBibliographyDialog(scope: model.defaultBibliographyScope)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "text.book.closed")
+                                .font(.system(size: 10.5))
+                            Text(L("生成参考文献…"))
+                                .font(.system(size: 11.5, weight: .medium))
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundColor(model.theme.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.accent.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("根据当前小节的引用生成参考文献列表"))
                     VStack(spacing: 4) {
                         ForEach(CitationCategory.allCases) { category in
                             folderRow(category)
@@ -233,6 +250,23 @@ struct CitationPanelView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 10)
+            if category != .rules {
+                Button {
+                    model.openBibliographyDialog(scope: model.defaultBibliographyScope)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.book.closed")
+                            .font(.system(size: 10.5))
+                        Text(L("生成参考文献…"))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundColor(model.theme.accent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(model.theme.accent.opacity(0.11)))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 12)

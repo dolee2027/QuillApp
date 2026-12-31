@@ -272,6 +272,28 @@ struct QuietWriteCommands: Commands {
             .keyboardShortcut("b", modifiers: [.command, .option])
         }
 
+        CommandMenu("引用") {
+            Button(L("相关查询")) {
+                model.askRelatedQueryFromSelection()
+            }
+            .keyboardShortcut("q", modifiers: [.command, .option])
+            .disabled(model.currentWork == nil)
+            Button(L("添加出处…")) {
+                model.openCitationPicker()
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option])
+            .disabled(!model.settings.enableCitation || model.currentProject == nil)
+            Button(L("生成参考文献…")) {
+                model.openBibliographyDialog(scope: model.defaultBibliographyScope)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option])
+            .disabled(!model.settings.enableCitation || model.currentProject == nil)
+            Divider()
+            Button(model.settings.enableCitation ? L("隐藏引用栏") : L("显示引用栏")) {
+                model.toggleCitationSidebar()
+            }
+        }
+
         CommandGroup(after: .sidebar) {
             Divider()
             Menu(L("主题")) {
