@@ -54,8 +54,9 @@ git fetch --tags
 | 0.1.3 | 4 | `v0.1.3` | 2026-12-29 | `Quill-0.1.3-macOS-universal.zip` | 数据存储 v2、增量快照、AI 会话拆分、AI 技能菜单与 ⌘U 快捷键；Universal（x86_64 + arm64）；SHA-256 `704cd15b5e1a0d6ad33d67d49660e5a76700d79b6f07c28964fcc85943c15a75`；ad-hoc 签名、未公证 |
 | 0.1.4 | 5 | `v0.1.4` | 2026-12-30 | `Quill-0.1.4-macOS-universal.zip` | 专注模式缩放刻度尺、焦点模式（行/句/段）、打字机模式、正文标题栏与分屏；打字机组字稳定性修复；README 精简改版；Universal（x86_64 + arm64）；SHA-256 `8f12fecc4bc0143e4c7deb5be54eba1b4a2676d9009482d49f5f8fe999c18578`；ad-hoc 签名、未公证 |
 | 0.1.5 | 6 | `v0.1.5` | 2026-12-30 | `Quill-0.1.5-macOS-universal.zip` | 行距语义对齐单倍行高并自动迁移旧值、新增段间距调节、默认栏宽与行距微调、页边距与底栏标签优化；Universal（x86_64 + arm64）；SHA-256 `9a35445d57e6b7cfc5cf578dfd1747dfb9a9c10d79d92560135ab7bd71eb5a99`；ad-hoc 签名、未公证 |
+| 0.5.12 | 28 | `v0.5.12` | 2027-01-01 | `Quill-0.5.12-macOS-universal.zip` | 引用中心 v3（候选 / 已选用 / 待解决 / 规则、来源作品与参考文献）、AI 联网（Exa + Tavily）、帮助工程 v9、选中文字拖动移动与虚化虚影、侧栏最近候选、参考文献原位更新与同来源编号合并；Universal（x86_64 + arm64）；SHA-256 `ea4fc9a207f36b78e79fdcc090a8238d8be22bfe3b7c2bc867ddba5bb9326497`；ad-hoc 签名、未公证 |
 
-> 当前 `main` 的 `VERSION` 为 `0.1.5`（build 6），已发布 tag `v0.1.5` 与 `Quill-0.1.5-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
+> 当前 `main` 的 `VERSION` 为 `0.5.12`（build 28），已发布 tag `v0.5.12` 与 `Quill-0.5.12-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
 
 ## 注意事项
 
