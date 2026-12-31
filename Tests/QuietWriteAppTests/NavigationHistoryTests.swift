@@ -117,4 +117,45 @@ struct NavigationHistoryTests {
         #expect(model.currentWork?.id == infoB.id)
         #expect(model.currentProject?.id == storeB.projectID)
     }
+
+    @Test func switchingWorkReplacesAttachedEditorContent() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+
+        let infoA = try WorkStore.create(in: host.root, name: "工程甲")
+        let urlA = try #require(infoA.packageURL)
+        let layoutA = LibraryLayout(workPackage: urlA)
+        let storeA = try ProjectStore.create(in: layoutA, name: "甲书")
+        let a1 = OutlineNode(title: "甲一", kind: .section)
+        try storeA.saveOutline([a1])
+        try storeA.saveDoc(RichDoc(paragraphs: [Paragraph(style: .h1, text: "甲工程的旧正文")]), sectionID: a1.id)
+
+        let infoB = try WorkStore.create(in: host.root, name: "工程乙")
+        let urlB = try #require(infoB.packageURL)
+        let layoutB = LibraryLayout(workPackage: urlB)
+        let storeB = try ProjectStore.create(in: layoutB, name: "乙书")
+        let b1 = OutlineNode(title: "乙一", kind: .section)
+        try storeB.saveOutline([b1])
+        try storeB.saveDoc(RichDoc(paragraphs: [Paragraph(style: .h1, text: "乙工程的新正文")]), sectionID: b1.id)
+
+        model.openWork(at: urlA)
+        model.openProject(id: storeA.projectID)
+
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let textContainer = NSTextContainer(size: NSSize(width: 500, height: 10_000))
+        layout.addTextContainer(textContainer)
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 800), textContainer: textContainer)
+        model.editor.attach(textView: tv, container: EditorContainerView())
+        #expect(tv.string.contains("甲工程的旧正文"))
+
+        // 视图仍挂在界面上（SwiftUI 不会立刻重建）时切换工程：内容必须换成新工程正文。
+        model.openWork(at: urlB)
+        #expect(model.currentProject?.id == storeB.projectID)
+        #expect(model.editor.textView === tv)
+        #expect(tv.string.contains("乙工程的新正文"))
+        #expect(!tv.string.contains("甲工程的旧正文"))
+    }
 }

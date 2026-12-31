@@ -735,7 +735,7 @@ final class AppModel: ObservableObject {
         indexStats = nil
         indexMessage = ""
         editor.assetsDir = nil
-        editor.detach()
+        editor.resetForNewDocument()
         noteEditor.detach()
         splitEditor.assetsDir = nil
         splitEditor.detach()

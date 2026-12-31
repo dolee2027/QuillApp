@@ -157,6 +157,37 @@ final class EditorController: NSObject, ObservableObject {
         }
     }
 
+    /// 切换工程时清空当前正文，但保留仍挂在界面上的 NSTextView：
+    /// 这样新工程加载后的 `present` 会直接写入旧视图，而不是只进 pendingMerged 让界面继续显示旧工程内容。
+    /// 视图真正卸载时 SwiftUI 会调用 `detach`。
+    func resetForNewDocument() {
+        clearPhraseHighlight()
+        selectionLength = 0
+        selectionAnchor = nil
+        isFindBarVisible = false
+        findMatches = []
+        findMatchCount = 0
+        findCurrentIndex = 0
+        pendingMerged = nil
+        pendingSettings = nil
+        pendingTheme = nil
+        pendingJump = nil
+        pendingRestore = nil
+        pendingPhraseHighlight = nil
+        volumeLabels = [:]
+        pendingVolumeLabels = [:]
+        hasLoadedDocument = false
+        docRevision = 0
+        if let tv = textView, let storage = tv.textStorage {
+            storage.beginEditing()
+            storage.setAttributedString(NSAttributedString())
+            storage.endEditing()
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            tv.undoManager?.removeAllActions()
+        }
+        refreshDerived()
+    }
+
     func detach() {
         clearPhraseHighlight()
         textView = nil
