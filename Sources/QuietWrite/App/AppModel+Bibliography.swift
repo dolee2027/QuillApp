@@ -304,12 +304,54 @@ extension AppModel {
     private func makeBibliographyParagraphs(lines: [String], includeHeading: Bool) -> [Paragraph] {
         var paragraphs: [Paragraph] = []
         if includeHeading {
-            paragraphs.append(Paragraph(style: .h2, text: L("参考文献")))
+            paragraphs.append(Paragraph(id: IDGen.new("bib"), style: .h2, text: L("参考文献")))
         }
         for line in lines where !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            paragraphs.append(Paragraph(style: .body, runs: [TextRun(text: line)]))
+            paragraphs.append(Paragraph(id: IDGen.new("bib"), style: .body, runs: [TextRun(text: line)]))
         }
         return paragraphs
+    }
+
+    private func bibliographyParagraphText(_ paragraph: Paragraph) -> String {
+        paragraph.runs.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 判断一行是否是本功能生成的参考文献条目（编号样式如 `[1]` / `[1,3]`，或带 bib 前缀的段落 id）。
+    private func isGeneratedBibliographyParagraph(_ paragraph: Paragraph) -> Bool {
+        if paragraph.id.hasPrefix("bib") { return true }
+        let text = bibliographyParagraphText(paragraph)
+        guard !text.isEmpty else { return false }
+        return text.range(of: "^\\[\\d+(?:,\\d+)*\\]\\s", options: .regularExpression) != nil
+    }
+
+    /// 小节末尾已有的参考文献块（用于单小节「插入到文末」再次生成时原位更新，避免重复追加）。
+    private func trailingBibliographyRange(in doc: RichDoc, expectedLines: [String]) -> Range<Int>? {
+        let paras = doc.paragraphs
+        var end = paras.count
+        while end > 0 {
+            let p = paras[end - 1]
+            if bibliographyParagraphText(p).isEmpty && p.image == nil && p.table == nil {
+                end -= 1
+            } else {
+                break
+            }
+        }
+        guard end > 0 else { return nil }
+        // 若末尾正好是这次生成的同格式条目（任意样式，包括无编号样式），也视为已有参考文献。
+        if !expectedLines.isEmpty, expectedLines.count <= end {
+            let tail = paras[(end - expectedLines.count)..<end].map { bibliographyParagraphText($0) }
+            if tail == expectedLines { return (end - expectedLines.count)..<paras.count }
+        }
+        var start = end
+        while start > 0, isGeneratedBibliographyParagraph(paras[start - 1]) {
+            start -= 1
+        }
+        guard start < end else { return nil }
+        if start > 0, paras[start - 1].style.isHeading,
+           bibliographyParagraphText(paras[start - 1]) == L("参考文献") {
+            start -= 1
+        }
+        return start..<paras.count
     }
 
     /// 把生成结果落到正文或资料文档。
@@ -337,9 +379,12 @@ extension AppModel {
                 return targetID
             }
             var doc = sectionDocs[single] ?? projectStore?.loadDoc(sectionID: single) ?? RichDoc()
+            if let existing = trailingBibliographyRange(in: doc, expectedLines: lines) {
+                doc.paragraphs.removeSubrange(existing)
+            }
             doc.paragraphs.append(contentsOf: makeBibliographyParagraphs(lines: lines, includeHeading: false))
             writeDoc(doc, toSection: single)
-            setStatus(L("参考文献已插入本节末尾。"))
+            setStatus(L("参考文献已更新到本节末尾。"))
             return single
         case .writeToDocument:
             switch target.kind {

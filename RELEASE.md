@@ -13,13 +13,14 @@
 
 - 版本号集中在根目录 `VERSION`：第一行版本号，第二行构建号，例如 `0.1.2` / `3`。
 - `scripts/build_app.sh` 读取 `VERSION` 写入 `Info.plist` 的 `CFBundleShortVersionString` 与 `CFBundleVersion`。
+- 版本节奏由作者控制：未收到明确指示前，改动只在 `0.5.XX` 上递增版本号与构建号，不自动升到 `0.6.x`；作者提示升级到 `0.6.1` 时再升。
 - Git 标签格式：`v<版本号>`，例如 `v0.1.2`；每次发布在 GitHub Releases 建对应 tag。
 - 同步更新 `CHANGELOG.md`（新增版本条目）、`README.md`（测试数量、下载安装说明）与 `NOTICE` / `TRADEMARK.md`（若仓库地址变化）。
 
 ## 发版步骤
 
 ```bash
-cd "/Users/ddd/Documents/软件开发/自创写作软件"
+cd "$(git rev-parse --show-toplevel)"  # 在仓库根目录执行
 
 # 1. 改 VERSION（版本 + 构建号）、CHANGELOG.md、README.md 后检查工作区
 git status --short
@@ -35,7 +36,7 @@ ditto -c -k --keepParent build/Quill.app build/Quill-V-macOS-universal.zip
 shasum -a 256 build/Quill-V-macOS-universal.zip
 
 # 5. 提交并推送源码（安装包不进 git）
-git add -A
+git add VERSION CHANGELOG.md README.md   # 再显式加上本次改动的源码/测试；不要用 git add -A，避免带入本地未忽略文件
 git commit -m "发布 vV"
 git push
 

@@ -138,6 +138,39 @@ struct BibliographyAppTests {
         #expect(model.sectionDocs[target]?.plainText.contains("(2016)") == true || model.sectionDocs[target]?.plainText.contains("〔待补：年份〕") == true)
     }
 
+    @Test func regeneratingSingleSectionReplacesBibliographyWithoutDuplicates() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [OutlineNode(id: "s1", title: "第一节", kind: .section)]
+        model.notes = [Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。")]
+        let atom = try #require(model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: "s1"))
+        let ref = try #require(model.ensureReference(atomID: atom.id))
+        model.sectionDocs = [
+            "s1": RichDoc(paragraphs: [
+                Paragraph(id: "p1", runs: [TextRun(text: "正文"), marker(refID: ref.id, excerpt: "注意力是稀缺资源。")]),
+                Paragraph(id: "old1", style: .body, runs: [TextRun(text: "[1] 旧条目一")]),
+                Paragraph(id: "old2", style: .body, runs: [TextRun(text: "[2] 旧条目二")]),
+            ]),
+        ]
+        let plan = model.makeBibliographyPlan(for: .sections(["s1"]))
+        let target = BibliographyTarget(id: "unused", title: "", detail: "", kind: .newSection)
+
+        // 第一次生成：清掉末尾旧条目，只保留一组新的参考文献。
+        #expect(model.applyBibliography(plan: plan, style: .gbt7714, destination: .appendToEnd, target: target) == "s1")
+        let first = try #require(model.sectionDocs["s1"])
+        #expect(!first.plainText.contains("旧条目"))
+        #expect(first.paragraphs.count == 2)
+        #expect(first.paragraphs.filter { $0.runs.map(\.text).joined().contains("深度工作") }.count == 1)
+
+        // 再次生成：原位更新末尾参考文献，不会追加出重复列表。
+        #expect(model.applyBibliography(plan: plan, style: .gbt7714, destination: .appendToEnd, target: target) == "s1")
+        let second = try #require(model.sectionDocs["s1"])
+        #expect(second.paragraphs.count == 2)
+        #expect(second.paragraphs.filter { $0.runs.map(\.text).joined().contains("深度工作") }.count == 1)
+        #expect(second.paragraphs.first?.runs.map(\.text).joined().contains("正文") == true)
+    }
+
     @Test func numberedBibliographyKeepsEveryNumberWhenOneSourceHasMultipleCitations() {
         let host = makeHost()
         defer { host.cleanup() }

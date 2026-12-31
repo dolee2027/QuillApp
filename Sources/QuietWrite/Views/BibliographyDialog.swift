@@ -323,7 +323,7 @@ struct BibliographyDialog: View {
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.65)))
             if destination == .appendToEnd {
                 Text(singleSection
-                     ? L("将插入到当前小节的末尾。")
+                     ? L("将写入当前小节末尾；如果末尾已有生成的参考文献，会原位更新，不会重复追加。")
                      : L("将写入项目末尾的「参考文献」小节；如果它已有内容，会先询问是否覆盖。"))
                     .font(.system(size: 11))
                     .foregroundColor(model.theme.secondaryText)
