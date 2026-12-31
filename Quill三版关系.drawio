@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="drawio" version="26.0.0">
+  <diagram id="rel" name="三版关系">
+    <mxGraphModel dx="1260" dy="880" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1260" pageHeight="880" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="r_t1" value="三版不是三条路，是一条路上的三层" style="rounded=0;fillColor=none;strokeColor=none;align=left;verticalAlign=middle;html=1;fontSize=22;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="26" width="900" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="r_t2" value="上层每一步都落回下层那套记录；所以第三版的验收，仍然包含第一版的那条标准。" style="rounded=0;fillColor=none;strokeColor=none;align=left;verticalAlign=middle;html=1;fontSize=13;fontColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="40" y="64" width="1180" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="r_p3" value="第三版｜把整章交给一项边界明确的委托&#xa;范围：整章　｜　执行者：模型 + 你逐项确认&#xa;跨过边界都要重新授权：本地→联网、核对→改稿、建议→写入" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;align=left;verticalAlign=top;spacingLeft=14;spacingTop=12;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="200" y="130" width="760" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="r_p2" value="第二版｜AI 走同一条路&#xa;范围：一处 / 一段　｜　执行者：模型（按你的委托）&#xa;AI 不新建平行系统：它读的、写的、留下的出处，与第一版是同一套" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=left;verticalAlign=top;spacingLeft=14;spacingTop=12;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="200" y="310" width="760" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="r_p1" value="第一版｜作者手工走完整条路（不调用模型）&#xa;范围：一处 / 一段　｜　执行者：你&#xa;作用：先证明地基真能用——不配模型也能写完一节，段落移动后仍能点回原文" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;align=left;verticalAlign=top;spacingLeft=14;spacingTop=12;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="200" y="490" width="760" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="r_base" value="共同地基：把「资料 ↔ 正文」的关系记成一条条可核查的出处&#xa;一份资料只存一次　｜　一处采用记一条（正文范围 + 来源 + 位置 + 短摘录）&#xa;双向可回：正文 → 原文，资料 → 被引于哪些小节&#xa;它由第一版建立；第二、三版只是使用它。写日记时可以完全不打开它。" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;align=left;verticalAlign=top;spacingLeft=14;spacingTop=12;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="200" y="690" width="760" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="r_e1" value="接上 AI，机制不变" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=11;fontColor=#666666;endArrow=block;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="r_p1" target="r_p2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="r_e2" value="范围从一处扩到整章，并加授权边界" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=11;fontColor=#666666;endArrow=block;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="r_p2" target="r_p3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="r_e3" value="由第一版建立，二、三版共用" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;fontSize=11;fontColor=#666666;endArrow=block;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="r_base" target="r_p1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="r_r1" value="叠加，不是替换&#xa;&#xa;第三版里仍然有第一、二版的能力。下层不会因为上层出现而作废。" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;align=left;verticalAlign=top;spacingLeft=12;spacingTop=10;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="990" y="130" width="240" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="r_r2" value="顺序有依赖&#xa;&#xa;AI 的每条出处，最终都落在第一版那套引用关系上。先把这层做可靠，AI 的引用才核对得了。" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;align=left;verticalAlign=top;spacingLeft=12;spacingTop=10;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="990" y="340" width="240" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="r_r3" value="按“要验证什么”选，而不是自动升级&#xa;&#xa;可以先只做第一版。三层不是功能攒够了的必然结果。" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#999999;align=left;verticalAlign=top;spacingLeft=12;spacingTop=10;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="990" y="550" width="240" height="190" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

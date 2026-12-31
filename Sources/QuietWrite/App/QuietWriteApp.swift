@@ -163,11 +163,6 @@ struct QuietWriteCommands: Commands {
                 model.activeEditor.textView?.toggleQuoteParagraph()
             }
             .keyboardShortcut("q", modifiers: [.command, .option])
-            Button(L("插入待补出处")) {
-                model.insertPendingSourceMarker()
-            }
-            .keyboardShortcut("p", modifiers: [.command, .option])
-            .disabled(!model.canEditWritingDocument)
             Menu(L("列表样式")) {
                 Button(L("无（正文）")) { applyStyle(.body) }
                 Divider()
@@ -177,6 +172,9 @@ struct QuietWriteCommands: Commands {
                 }
             }
             .disabled(!model.canEditWritingDocument)
+
+            Divider()
+
             Button(L("粗体")) {
                 guard model.canEditWritingDocument else { return }
                 model.activeEditor.textView?.performBold()
@@ -243,9 +241,36 @@ struct QuietWriteCommands: Commands {
             }
             .keyboardShortcut("p", modifiers: [.command])
             .disabled(!model.canEditWritingDocument)
+        }
 
+        CommandMenu("引用") {
+            Button(L("相关查询")) {
+                model.askRelatedQueryFromSelection()
+            }
+            .keyboardShortcut("g", modifiers: [.command, .option])
+            .disabled(model.currentWork == nil)
+            Button(L("添加出处…")) {
+                model.openCitationPicker()
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .disabled(!model.settings.enableCitation || model.currentProject == nil)
+            Button(L("插入待补出处")) {
+                model.insertPendingSourceMarker()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+            .disabled(!model.canEditWritingDocument || !model.settings.enableCitation)
+            Button(L("生成参考文献…")) {
+                model.openBibliographyDialog(scope: model.defaultBibliographyScope)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .option])
+            .disabled(!model.settings.enableCitation || model.currentProject == nil)
             Divider()
+            Button(model.settings.enableCitation ? L("隐藏引用栏") : L("显示引用栏")) {
+                model.toggleCitationSidebar()
+            }
+        }
 
+        CommandMenu("AI 协作") {
             Button(L("AI 协作栏")) {
                 model.toggleAIPanel()
             }
@@ -266,36 +291,9 @@ struct QuietWriteCommands: Commands {
             }
             .keyboardShortcut("m", modifiers: [.command, .option])
             .disabled(model.currentWork == nil)
-            Button(L("显示 / 隐藏侧栏")) {
-                model.toggleSidebar()
-            }
-            .keyboardShortcut("b", modifiers: [.command, .option])
         }
 
-        CommandMenu("引用") {
-            Button(L("相关查询")) {
-                model.askRelatedQueryFromSelection()
-            }
-            .keyboardShortcut("q", modifiers: [.command, .option])
-            .disabled(model.currentWork == nil)
-            Button(L("添加出处…")) {
-                model.openCitationPicker()
-            }
-            .keyboardShortcut("i", modifiers: [.command, .option])
-            .disabled(!model.settings.enableCitation || model.currentProject == nil)
-            Button(L("生成参考文献…")) {
-                model.openBibliographyDialog(scope: model.defaultBibliographyScope)
-            }
-            .keyboardShortcut("r", modifiers: [.command, .option])
-            .disabled(!model.settings.enableCitation || model.currentProject == nil)
-            Divider()
-            Button(model.settings.enableCitation ? L("隐藏引用栏") : L("显示引用栏")) {
-                model.toggleCitationSidebar()
-            }
-        }
-
-        CommandGroup(after: .sidebar) {
-            Divider()
+        CommandMenu("视图") {
             Menu(L("主题")) {
                 ForEach(ThemeName.allCases, id: \.self) { name in
                     Button {
@@ -309,6 +307,10 @@ struct QuietWriteCommands: Commands {
                     }
                 }
             }
+            Button(L("显示 / 隐藏侧栏")) {
+                model.toggleSidebar()
+            }
+            .keyboardShortcut("b", modifiers: [.command, .option])
         }
 
         CommandGroup(replacing: .appSettings) {

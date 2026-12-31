@@ -507,10 +507,10 @@ final class AppModel: ObservableObject {
         L10n.language = newSettings.language
         settings = newSettings
         try? settingsStore.save(newSettings)
-        // 关闭引用后不应继续停在「引用」页签或引用面板上。
+        // 关闭引用后不应继续停在「引用」页签或引用面板上；若面板占着主区域，先恢复正文/资料。
         if !newSettings.enableCitation {
             if sidebarTab == .support { sidebarTab = .project }
-            citationPanelCategory = nil
+            if citationPanelCategory != nil { closeCitationPanel() }
         }
         focus.setBackground(theme.nsWindowBackground)
         if editor.textView != nil {
