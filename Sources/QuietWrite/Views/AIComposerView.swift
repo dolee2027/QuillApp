@@ -892,6 +892,7 @@ struct AIComposerView: View {
         HStack(spacing: 5) {
             plusMenu
             modeMenu
+            webToggle
             if model.isStreamingAI {
                 AIStreamProgressRing()
                     .padding(.leading, 1)
@@ -927,6 +928,33 @@ struct AIComposerView: View {
                            })
                 .environmentObject(model)
         }
+    }
+
+    private var webToggle: some View {
+        let on = model.settings.enableWebSearch
+        let hasKey = model.hasAnyWebSearchKey
+        return Button {
+            model.toggleWebSearch()
+            focusToken += 1
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: on ? "globe.americas.fill" : "globe")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(on ? model.theme.accent : model.theme.secondaryText)
+                Text(L("联网"))
+                    .font(.system(size: 10.5, weight: on ? .medium : .regular))
+                    .foregroundColor(on ? model.theme.text : model.theme.secondaryText)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 6).fill(on ? model.theme.accent.opacity(0.14) : model.theme.chipFill))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? model.theme.accent.opacity(0.45) : model.theme.chipStroke, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .help(on
+              ? (hasKey ? L("联网已开启：AI 会按需要自动检索网络并标注来源；再点关闭") : L("联网已开启，但还没有配置 Key（设置 → 联网检索）"))
+              : L("打开联网：AI 只在问题需要外部信息时自动检索，不是每条都搜"))
     }
 
     private var modeMenu: some View {

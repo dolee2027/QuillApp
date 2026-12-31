@@ -88,9 +88,9 @@ struct WebSearchTests {
 
     @Test("Exa 请求头、请求体与结果归一化")
     func exaRequestAndResponse() async throws {
-        let session = MockURLProtocol.session()
+        let session = SearchMockProtocol.session()
         let capture = Capture()
-        MockURLProtocol.handler = { request in
+        SearchMockProtocol.handler = { request in
             capture.set("key", request.value(forHTTPHeaderField: "x-api-key"))
             if let body = Self.readBody(request),
                let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
@@ -102,7 +102,7 @@ struct WebSearchTests {
             """
             return (200, [:], Data(payload.utf8))
         }
-        defer { MockURLProtocol.handler = nil }
+        defer { SearchMockProtocol.handler = nil }
         let provider = ExaSearchProvider(apiKey: "test-key", session: session)
         let results = try await provider.search(WebSearchRequest(query: "注意力 经济", maxResults: 3, maxCharsPerResult: 200))
         #expect(capture.get("key") == "test-key")
@@ -118,16 +118,16 @@ struct WebSearchTests {
 
     @Test("Tavily 请求头、请求体与结果归一化")
     func tavilyRequestAndResponse() async throws {
-        let session = MockURLProtocol.session()
+        let session = SearchMockProtocol.session()
         let capture = Capture()
-        MockURLProtocol.handler = { request in
+        SearchMockProtocol.handler = { request in
             capture.set("auth", request.value(forHTTPHeaderField: "Authorization"))
             let payload = """
             {"results":[{"title":"深度工作","url":"https://example.org/b","content":"注意力是稀缺资源。","published_date":"2025-05-01"}]}
             """
             return (200, [:], Data(payload.utf8))
         }
-        defer { MockURLProtocol.handler = nil }
+        defer { SearchMockProtocol.handler = nil }
         let provider = TavilySearchProvider(apiKey: "tvly-test", session: session)
         let results = try await provider.search(WebSearchRequest(query: "深度工作", maxResults: 5))
         #expect(capture.get("auth") == "Bearer tvly-test")
@@ -139,9 +139,9 @@ struct WebSearchTests {
 
     @Test("状态码映射为可读错误")
     func statusMapping() async {
-        let session = MockURLProtocol.session()
-        MockURLProtocol.handler = { _ in (429, [:], Data("slow down".utf8)) }
-        defer { MockURLProtocol.handler = nil }
+        let session = SearchMockProtocol.session()
+        SearchMockProtocol.handler = { _ in (429, [:], Data("slow down".utf8)) }
+        defer { SearchMockProtocol.handler = nil }
         let provider = TavilySearchProvider(apiKey: "k", session: session)
         do {
             _ = try await provider.search(WebSearchRequest(query: "x"))
@@ -153,7 +153,7 @@ struct WebSearchTests {
             Issue.record("错误类型不对：\(error)")
         }
 
-        MockURLProtocol.handler = { _ in (401, [:], Data()) }
+        SearchMockProtocol.handler = { _ in (401, [:], Data()) }
         do {
             _ = try await ExaSearchProvider(apiKey: "k", session: session).search(WebSearchRequest(query: "x"))
             Issue.record("应当抛出 401")
@@ -247,4 +247,74 @@ struct WebSearchTests {
         })
         #expect(onlyExa.map(\.kind) == [.exa])
     }
+
+    @Test("网络标记只保留本次提供的编号")
+    func webMarkersSanitize() {
+        let raw = "第一句 [W1]，第二句 [W3]，第三句 [W0]。"
+        let cleaned = WebMarkers.sanitize(raw, sourceCount: 2)
+        #expect(cleaned.contains("[W1]"))
+        #expect(!cleaned.contains("[W3]"))
+        #expect(!cleaned.contains("[W0]"))
+        #expect(WebMarkers.citedIndices(in: "见 [W2] 与 [W1] 以及 [W2]") == [2, 1])
+        #expect(WebMarkers.sanitize("没有标记", sourceCount: 0) == "没有标记")
+    }
+
+    @Test("上下文构建器输出网络来源分区并标出 W 编号")
+    func contextBuildsWebSection() {
+        let context = SelectionContext(projectName: "项目",
+                                       sectionTitle: "一节",
+                                       targetText: "我的段落",
+                                       webSources: [
+                                           WebSource(title: "来源一", url: "https://a.com/1", site: "a.com", publishedAt: "2026-01-02", excerpt: "要点一", provider: "Exa"),
+                                           WebSource(title: "来源二", url: "https://b.com/2", site: "b.com", excerpt: "要点二", provider: "Tavily"),
+                                       ])
+        let markdown = ContextBuilder.build(context)
+        #expect(markdown.contains("### 网络检索来源"))
+        #expect(markdown.contains("[W1] 来源一"))
+        #expect(markdown.contains("https://b.com/2"))
+        #expect(markdown.contains("摘录：要点二"))
+        #expect(markdown.contains("[W1]、[W2]"))
+        let plain = ContextBuilder.build(SelectionContext(projectName: "项目", sectionTitle: "一节", targetText: "x"))
+        #expect(!plain.contains("网络检索来源"))
+    }
+
+    @Test("联网判定跳过改写类请求")
+    func writingTaskDetection() {
+        #expect(WebIntent.looksLikeLocalWritingTask("把这段改得更简洁"))
+        #expect(WebIntent.looksLikeLocalWritingTask("please rewrite this paragraph"))
+        #expect(!WebIntent.looksLikeLocalWritingTask("2025 年新能源汽车销量是多少？"))
+        #expect(!WebIntent.looksLikeLocalWritingTask("最近有什么关于注意力经济的新研究"))
+    }
+}
+
+
+private final class SearchMockProtocol: URLProtocol, @unchecked Sendable {
+    static var handler: ((URLRequest) throws -> (Int, [String: String], Data))?
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SearchMockProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = SearchMockProtocol.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        do {
+            let (status, headers, data) = try handler(request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

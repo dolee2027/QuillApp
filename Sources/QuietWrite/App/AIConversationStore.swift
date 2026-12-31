@@ -101,6 +101,9 @@ final class AIConversationStore {
         var plan: StoredPlan?
         var retryRequest: String?
         var retryMode: AIInteractionMode?
+        var webSources: [WebSource]? = nil
+        var webStateRaw: String? = nil
+        var webNote: String? = nil
     }
 
     private func statusRaw(_ status: SuggestionStatus) -> String {
@@ -156,7 +159,10 @@ final class AIConversationStore {
                              capturedTarget: message.capturedTarget,
                              plan: plan,
                              retryRequest: message.retryRequest,
-                             retryMode: message.retryMode)
+                             retryMode: message.retryMode,
+                             webSources: message.webSources.isEmpty ? nil : message.webSources,
+                             webStateRaw: message.webState == .none ? nil : message.webState.rawValue,
+                             webNote: message.webNote)
     }
 
     private func status(from raw: String) -> SuggestionStatus {
@@ -188,6 +194,9 @@ final class AIConversationStore {
         message.capturedTarget = stored.capturedTarget
         message.retryRequest = stored.retryRequest
         message.retryMode = stored.retryMode
+        message.webSources = stored.webSources ?? []
+        message.webState = stored.webStateRaw.flatMap(WebUsageState.init(rawValue:)) ?? .none
+        message.webNote = stored.webNote
         if let p = stored.plan {
             let steps = p.steps.map { step in
                 AIPlanStep(id: step.id, title: step.title, detail: step.detail, kind: step.kind,

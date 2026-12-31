@@ -96,6 +96,18 @@ public enum WebIntent {
         return unique
     }
 
+    /// 用户在普通对话里发出的「对文字本身动手」的请求（改写、翻译、总结等）：即使打开了联网也不去搜。
+    public static func looksLikeLocalWritingTask(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let markers = [
+            "改写", "润色", "精简", "压缩一下", "扩写", "续写", "翻译", "译成", "改成", "改得",
+            "更简洁", "更通顺", "更准确", "更流畅", "顺一顺", "通顺一点", "提炼一下", "概括一下", "总结一下这段",
+            "rewrite", "polish", "shorten", "condense", "expand this", "continue writing", "translate",
+            "make it more concise", "make this clearer", "proofread",
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
     /// 给模型的极小判定提示：只允许回答 `YES: 查询词` 或 `NO`。
     public static let classifierSystemPrompt = "你是一个检索判定器。判断回答用户这条消息是否需要查询互联网上的最新或外部事实信息。只输出一行：`YES: 查询词` 或 `NO`。如果用户只是让你改写、总结、闲聊、询问写作方法或针对他本人资料的内容，输出 NO。不要解释。"
 }

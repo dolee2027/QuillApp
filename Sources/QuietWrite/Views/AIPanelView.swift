@@ -555,6 +555,24 @@ struct AIMessageRow: View {
                 errorRow(error)
             }
 
+            if message.webState == .failed, let note = message.webNote, !note.isEmpty, !message.isStreaming {
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.aiWarning)
+                        .padding(.top, 1)
+                    Text(note)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.aiWarning)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            }
+            if message.webState == .used, !message.webSources.isEmpty {
+                WebSourcesCard(sources: message.webSources, note: message.webNote)
+            }
+
             if canShowHoverActions && hovering {
                 hoverActions
                     .transition(.opacity)
@@ -566,7 +584,15 @@ struct AIMessageRow: View {
     }
 
     @ViewBuilder private var streamingRow: some View {
-        if message.mode == .plan {
+        if message.webState == .searching {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(message.webNote ?? L("正在联网检索…"))
+                    .font(.system(size: 12))
+                    .foregroundColor(model.theme.secondaryText)
+            }
+            .padding(.vertical, 3)
+        } else if message.mode == .plan {
             HStack(spacing: 6) {
                 AIStreamProgressRing()
                 Text(L("正在构思计划…"))
@@ -681,6 +707,71 @@ struct AIMessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Web sources
+
+/// 回答下方的网络来源卡片：编号与正文里的 [W1]… 对应，可打开原文或存为资料笔记。
+private struct WebSourcesCard: View {
+    @EnvironmentObject var model: AppModel
+    let sources: [WebSource]
+    let note: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: "globe")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(model.theme.accent)
+                Text(note ?? LF("已联网 · %d 个来源", sources.count))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(model.theme.secondaryText)
+                Spacer(minLength: 0)
+            }
+            ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
+                HStack(alignment: .top, spacing: 6) {
+                    Text("[W\(index + 1)]")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(model.theme.accent)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button {
+                            if let url = URL(string: source.url) { NSWorkspace.shared.open(url) }
+                        } label: {
+                            Text(source.title)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(model.theme.text)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .buttonStyle(.plain)
+                        .help(source.url)
+                        HStack(spacing: 5) {
+                            Text(source.displaySite)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(model.theme.secondaryText)
+                                .lineLimit(1)
+                            if !source.publishedAt.isEmpty {
+                                Text(String(source.publishedAt.prefix(10)))
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(model.theme.secondaryText.opacity(0.8))
+                            }
+                            Spacer(minLength: 2)
+                            AITextActionButton(title: L("存为网络资料")) {
+                                model.saveWebSourceAsNote(source)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(model.theme.fieldBackground.opacity(0.38)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
     }
 }
 

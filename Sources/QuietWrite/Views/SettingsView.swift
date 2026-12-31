@@ -23,6 +23,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case skills
     case ollama
     case embedding
+    case webSearch
     case index
     case projection
     case library
@@ -37,6 +38,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .skills: return L("AI 技能")
         case .ollama: return L("Ollama 本地模型")
         case .embedding: return L("嵌入与检索")
+        case .webSearch: return L("联网检索")
         case .index: return L("资料索引")
         case .projection: return L("Markdown 投影")
         case .library: return L("文库位置")
@@ -51,6 +53,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .skills: return "wand.and.stars"
         case .ollama: return "server.rack"
         case .embedding: return "magnifyingglass.circle"
+        case .webSearch: return "globe"
         case .index: return "internaldrive"
         case .projection: return "doc.text"
         case .library: return "folder"
@@ -79,19 +82,25 @@ struct SettingsView: View {
     @State private var embedModel = ""
     @State private var embedKey = ""
     @State private var customModelName = ""
+    @State private var exaKeyInput = ""
+    @State private var tavilyKeyInput = ""
     @State private var didLoad = false
     @State private var showNewSkillSheet = false
 
     private struct EmbeddingPreset {
         let name: String
+        let language: String
+        let size: String
         let note: String
     }
 
+    /// 默认一个都不装：只有用户点「下载」才会通过 Ollama 拉取。体积为约数，以 Ollama 实际下载为准。
     private let embeddingPresets: [EmbeddingPreset] = [
-        .init(name: "bge-m3", note: L("中文与多语言 · 推荐")),
-        .init(name: "nomic-embed-text", note: L("轻量 · 英文为主")),
-        .init(name: "snowflake-arctic-embed2", note: L("多语言")),
-        .init(name: "mxbai-embed-large", note: L("英文 · 体积稍大")),
+        .init(name: "bge-m3", language: L("中文 / 多语言"), size: L("约 1.2 GB"), note: L("中文首选 · 效果最好")),
+        .init(name: "nomic-embed-text", language: L("英文"), size: L("约 274 MB"), note: L("英文轻量首选")),
+        .init(name: "all-minilm", language: L("英文"), size: L("约 46 MB"), note: L("英文极小 · 最快")),
+        .init(name: "snowflake-arctic-embed2", language: L("多语言"), size: L("约 1.2 GB"), note: L("多语言（含中文）")),
+        .init(name: "mxbai-embed-large", language: L("英文"), size: L("约 670 MB"), note: L("英文 · 体积稍大")),
     ]
 
     var body: some View {
@@ -123,6 +132,7 @@ struct SettingsView: View {
                         case .skills: skillsSection
                         case .ollama: ollamaSection
                         case .embedding: embeddingSection
+                        case .webSearch: webSearchSection
                         case .index: indexSection
                         case .projection: projectionSection
                         case .library: librarySection
@@ -865,6 +875,115 @@ struct SettingsView: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.fieldBackground.opacity(0.6)))
     }
 
+    // MARK: - Web search
+
+    private var webSearchSection: some View {
+        SettingsSection(title: L("联网检索（Exa + Tavily）"),
+                        subtitle: L("AI 对话只在打开输入区的「联网」开关、且问题需要外部信息时才联网检索。Key 只保存在本机 ~/.quill/secrets.env（权限 600），不进钥匙串、不进 App 包；也不用再输密码。")) {
+            VStack(alignment: .leading, spacing: 12) {
+                toggleRow(L("允许联网检索"),
+                          subtitle: L("打开后，AI 输入区的「联网」开关才生效：涉及最新事实、核实来源或带链接的问题会自动检索并标注 [W1] 来源，改写、润色、续写等写作动作不会联网。"),
+                          isOn: Binding(get: { model.settings.enableWebSearch }, set: { model.setWebSearchEnabled($0) }))
+                webProviderCard(.exa, input: $exaKeyInput)
+                webProviderCard(.tavily, input: $tavilyKeyInput)
+                fieldRow(L("优先使用")) {
+                    Picker("", selection: Binding(get: { model.settings.webSearchPreference }, set: { model.setWebSearchPreference($0) })) {
+                        ForEach(WebSearchPreference.allCases) { pref in
+                            Text(pref.title).tag(pref)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 300, alignment: .leading)
+                }
+                HStack(spacing: 8) {
+                    SmallActionButton(title: model.webSearchChecking ? L("测试中…") : L("测试连接"), disabled: model.webSearchChecking || !model.hasAnyWebSearchKey) {
+                        model.testWebSearchConnections()
+                    }
+                    if model.hasAnyWebSearchKey {
+                        Text(LF("已配置：%@", WebSearchProviderKind.allCases.filter { model.hasWebSearchKey($0) }.map(\.title).joined(separator: "、")))
+                            .font(.system(size: 11))
+                            .foregroundColor(model.theme.secondaryText)
+                    } else {
+                        Text(L("还没有配置任何 Key；未配置时联网开关不会触发检索。"))
+                            .font(.system(size: 11))
+                            .foregroundColor(model.theme.secondaryText)
+                    }
+                }
+                if !model.webSearchTestMessage.isEmpty {
+                    Text(model.webSearchTestMessage)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(model.theme.secondaryText)
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(model.theme.fieldBackground.opacity(0.5)))
+                }
+                Text(L("实测（18 条中英文查询）：Exa 更快、来源更权威，默认优先 Exa；Tavily 作为备用（Exa 失败或无结果时自动切换），核出处时会两家并行交叉核对。Tavily 抓取的内容较短、较杂，所以不设为首选，但仍可手动切换。"))
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func webProviderCard(_ kind: WebSearchProviderKind, input: Binding<String>) -> some View {
+        let configured = model.hasWebSearchKey(kind)
+        let masked = model.maskedWebSearchKey(kind)
+        let placeholder = kind == .exa ? "EXA_API_KEY（exa.ai 控制台）" : "tvly-…（tavily.com 控制台）"
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(kind.title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                if configured, let masked {
+                    Text(LF("已配置 · %@", masked))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(model.theme.accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(model.theme.accent.opacity(0.10)))
+                } else {
+                    Text(L("未配置"))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+                Spacer(minLength: 8)
+                if configured {
+                    SmallActionButton(title: L("移除")) {
+                        model.removeWebSearchKey(kind)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                SecureField("", text: input, prompt: Text(configured ? L("粘贴新 Key 可替换") : placeholder))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(model.theme.text)
+                    .qwField()
+                SmallActionButton(title: L("保存 Key"), prominent: true,
+                                  disabled: input.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                    let value = input.wrappedValue
+                    if model.saveWebSearchKey(kind, value: value) {
+                        input.wrappedValue = ""
+                    }
+                }
+            }
+            Text(kind == .exa
+                 ? L("Exa：语义检索，返回针对问题挑选的摘录；每月免费额度约 2,500 次 Lite / 1,400 次 Auto。")
+                 : L("Tavily：通用网页检索并返回抽取内容；每月免费额度 1,000 credits（basic 1 次 / advanced 2 次）。"))
+                .font(.system(size: 10.5))
+                .foregroundColor(model.theme.secondaryText)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(model.theme.fieldBackground.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(model.theme.hairline, lineWidth: 1))
+    }
+
     // MARK: - Embedding
 
     private var pullingDisabled: Bool {
@@ -872,7 +991,7 @@ struct SettingsView: View {
     }
 
     private var embeddingSection: some View {
-        SettingsSection(title: L("嵌入模型与 RAG 检索"), subtitle: L("把资料做成可检索的索引，写作时由 AI 在所选段落附近递上材料。")) {
+        SettingsSection(title: L("嵌入模型与 RAG 检索"), subtitle: L("把资料做成可检索的索引，供「相关查询」与 AI 请求按需查找可引用的片段；不安装嵌入模型时仍可用关键词检索。")) {
             VStack(alignment: .leading, spacing: 10) {
                 fieldRow(L("服务")) {
                     Picker("", selection: $embedKind) {
@@ -904,6 +1023,11 @@ struct SettingsView: View {
                         .qwField()
                 }
                 if embedKind == .openAICompatible {
+                    Text(L("本地 MLX / LM Studio 服务：在对应应用里启动 OpenAI 兼容服务器（例如 http://127.0.0.1:1234/v1），这里选「OpenAI 兼容」并填本机 Base URL 与模型名即可，不需要 API Key；Quill 不捆绑 MLX 运行时。"))
+                        .font(.system(size: 11))
+                        .foregroundColor(model.theme.secondaryText)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 5) {
                         fieldRow("API Key") {
                             HStack(spacing: 6) {
@@ -932,7 +1056,7 @@ struct SettingsView: View {
                             Text(L("下载嵌入模型"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(model.theme.text)
-                            Text(L("通过 Ollama 下载到本机，下载完点「设为嵌入」并保存。"))
+                            Text(L("需先安装并启动 Ollama。默认不安装任何嵌入模型（不装也能用关键词检索）；点「下载」才会拉取到本机，下载完点「设为嵌入」并保存。"))
                                 .font(.system(size: 11))
                                 .foregroundColor(model.theme.secondaryText)
                         }
@@ -978,33 +1102,48 @@ struct SettingsView: View {
 
     private func presetCard(_ preset: EmbeddingPreset) -> some View {
         let installed = model.ollamaModels.contains { $0.name == preset.name || $0.name == preset.name + ":latest" }
+        let active = embedModel == preset.name && embedKind == .ollama
         return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(preset.name)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(model.theme.text)
-                    .lineLimit(1)
-                Text(preset.note)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(preset.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(model.theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(preset.language)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(model.theme.accent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(model.theme.accent.opacity(0.11)))
+                        .fixedSize()
+                }
+                Text("\(preset.size) · \(preset.note)")
                     .font(.system(size: 10.5))
                     .foregroundColor(model.theme.secondaryText)
+                    .lineLimit(1)
+                Text(active ? L("状态：已启用为嵌入") : (installed ? L("状态：已下载，未启用") : L("状态：未安装")))
+                    .font(.system(size: 9.5))
+                    .foregroundColor(active ? model.theme.aiSuccess : model.theme.secondaryText.opacity(0.85))
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
             if installed {
-                SmallActionButton(title: embedModel == preset.name && embedKind == .ollama ? L("已选为嵌入") : L("设为嵌入"), disabled: embedModel == preset.name && embedKind == .ollama) {
+                SmallActionButton(title: active ? L("已选为嵌入") : L("设为嵌入"), disabled: active) {
                     applyOllamaEmbedding(preset.name)
                 }
             } else {
                 SmallActionButton(title: L("下载"), disabled: pullingDisabled) {
                     Task { await model.pullOllamaModel(preset.name) }
                 }
-                .help(model.ollamaState == .available ? LF("通过 Ollama 下载 %@", preset.name) : L("需要先启动 Ollama"))
+                .help(model.ollamaState == .available ? LF("通过 Ollama 下载 %@（需先启动 Ollama）", preset.name) : L("需要先启动 Ollama 才能下载"))
             }
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 7).fill(model.theme.fieldBackground.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(model.theme.hairline, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(active ? model.theme.accent.opacity(0.5) : model.theme.hairline, lineWidth: 1))
     }
 
     private var pullProgressView: some View {

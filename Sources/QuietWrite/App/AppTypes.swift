@@ -249,6 +249,14 @@ struct AIPlan: Identifiable, Equatable {
     }
 }
 
+/// 一条 AI 消息这次是否用过联网检索、结果如何。
+enum WebUsageState: String, Codable, Equatable {
+    case none
+    case searching
+    case used
+    case failed
+}
+
 struct AIMessage: Identifiable, Equatable {
     let id: String
     var role: ChatMessage.Role
@@ -265,6 +273,11 @@ struct AIMessage: Identifiable, Equatable {
     /// 普通对话的简短错误重试信息（记录原请求，便于重试）。
     var retryRequest: String? = nil
     var retryMode: AIInteractionMode? = nil
+    /// 这条回答参考过的网络来源（编号 [W1]… 与数组顺序一致）。
+    var webSources: [WebSource] = []
+    var webState: WebUsageState = .none
+    /// 给用户看的一行联网状态（已联网 · N 个来源 / 失败原因），不暴露 Key。
+    var webNote: String? = nil
 
     init(id: String = IDGen.new("ai"),
          role: ChatMessage.Role,

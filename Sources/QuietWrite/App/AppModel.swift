@@ -197,6 +197,10 @@ final class AppModel: ObservableObject {
     @Published var relatedNotice: String? = nil
     @Published var relatedReturnContext: RelatedReturnContext? = nil
     var relatedTask: Task<Void, Never>? = nil
+    @Published var webSearchChecking = false
+    @Published var webSearchTestMessage = ""
+    /// 测试用：注入假的联网检索路由；正式运行保持 nil。
+    var webSearchRouterOverride: WebSearchRouter? = nil
     @Published var showMaterialsExpanded = false
     @Published var composerText = ""
     @Published var composerContext: [AIContextItem] = []
@@ -787,9 +791,11 @@ final class AppModel: ObservableObject {
     }
 
     /// 从「帮助」菜单打开内置帮助工程；首次自动安装到文库根，不改变上次写作工程记录。
+    /// 旧版本的帮助工程直接重建为最新示例（不询问），并顺带重建检索索引，方便马上试相关查询。
     func openHelpProject() {
         flushAllNow()
         do {
+            let upgrading = HelpProject.needsUpgrade(in: libraryRoot)
             let info = try HelpProject.installIfNeeded(in: libraryRoot)
             refreshWorks()
             openWork(info, announce: false, persistAsLast: false)
@@ -797,7 +803,10 @@ final class AppModel: ObservableObject {
                 openProject(id: HelpProject.projectID)
             }
             selectSidebarTab(.project, refresh: false)
-            statusText = L("已打开帮助工程")
+            statusText = upgrading ? L("帮助工程已更新为最新示例") : L("已打开帮助工程")
+            Task { [weak self] in
+                await self?.rebuildIndex()
+            }
         } catch {
             statusText = LF("打开帮助工程失败：%@", error.localizedDescription)
         }
@@ -3024,7 +3033,8 @@ final class AppModel: ObservableObject {
                              targetRange: NSRange,
                              attachments: [AIContextAttachment],
                              includeAutoContext: Bool,
-                             delegate: QuickDelegate? = nil) async -> (contextMarkdown: String, targetText: String, manifest: SentContextManifest) {
+                             delegate: QuickDelegate? = nil,
+                             webSources: [WebSource] = []) async -> (contextMarkdown: String, targetText: String, manifest: SentContextManifest) {
         let policy = delegate.map { DelegatePolicy.policy(for: $0) }
         let includesNeighbors = policy?.includesNeighbors ?? true
         let fallback: MergedDoc
@@ -3114,7 +3124,8 @@ final class AppModel: ObservableObject {
                                        fullSectionMarkdown: fullSectionMarkdown,
                                        materials: materials,
                                        attachments: attachments,
-                                       conventions: conventions)
+                                       conventions: conventions,
+                                       webSources: webSources)
         let notesByID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
         let manifest = SentContextManifest.make(materials: materials, attachments: attachments, notesByID: notesByID)
         return (ContextBuilder.build(context), targetText, manifest)
@@ -3247,15 +3258,45 @@ final class AppModel: ObservableObject {
         isStreamingAI = true
         scheduleAIPersist()
 
+        let assistantID = IDGen.new("ai")
+        var placeholder = AIMessage(id: assistantID, role: .assistant, text: "", action: action, isStreaming: true)
+        placeholder.mode = mode
+        placeholder.capturedTarget = captured
+        placeholder.retryRequest = userText
+        placeholder.retryMode = mode
+        messages.append(placeholder)
+        scheduleAIPersist()
+
         aiTask = Task { [weak self] in
             guard let self else { return }
+            let web = await self.resolveWebSearch(action: action,
+                                                   userText: userText,
+                                                   targetText: contextTargetText,
+                                                   delegate: delegate) { [weak self] in
+                guard let self, let idx = self.messages.firstIndex(where: { $0.id == assistantID }) else { return }
+                self.messages[idx].webState = .searching
+                self.messages[idx].webNote = L("正在联网检索…")
+            }
+            if Task.isCancelled {
+                self.finishAssistantPlaceholder(id: assistantID)
+                return
+            }
+            if let idx = self.messages.firstIndex(where: { $0.id == assistantID }) {
+                self.messages[idx].webSources = web.sources
+                self.messages[idx].webState = web.state
+                self.messages[idx].webNote = web.note
+            }
             let built = await self.buildRequestContext(action: action,
                                                        userText: userText,
                                                        targetRange: contextRange,
                                                        attachments: resolvedAttachments,
                                                        includeAutoContext: includeAutoContext,
-                                                       delegate: delegate)
-            if Task.isCancelled { self.isStreamingAI = false; return }
+                                                       delegate: delegate,
+                                                       webSources: web.sources)
+            if Task.isCancelled {
+                self.finishAssistantPlaceholder(id: assistantID)
+                return
+            }
             let system: String
             let prompt: String
             if let delegate {
@@ -3279,13 +3320,6 @@ final class AppModel: ObservableObject {
             var wire: [ChatMessage] = []
             if action == .chat || isPlan { wire = history }
             wire.append(ChatMessage(role: .user, content: prompt, images: images))
-            let assistantID = IDGen.new("ai")
-            var assistant = AIMessage(id: assistantID, role: .assistant, text: "", action: action, isStreaming: true)
-            assistant.mode = mode
-            assistant.capturedTarget = captured
-            assistant.retryRequest = userText
-            assistant.retryMode = mode
-            self.messages.append(assistant)
             var accumulated = ""
             do {
                 for try await chunk in provider.stream(system: system, messages: wire) {
@@ -3295,9 +3329,15 @@ final class AppModel: ObservableObject {
                         self.messages[idx].text = accumulated
                     }
                 }
-                if Task.isCancelled { self.isStreamingAI = false; return }
+                if Task.isCancelled {
+                    self.finishAssistantPlaceholder(id: assistantID)
+                    return
+                }
+                let finalText = web.sources.isEmpty
+                    ? accumulated
+                    : WebMarkers.sanitize(accumulated, sourceCount: web.sources.count)
                 self.completeAIResponse(id: assistantID,
-                                        accumulated: accumulated,
+                                        accumulated: finalText,
                                         action: action,
                                         isPlan: isPlan,
                                         contextMarkdown: built.contextMarkdown,
@@ -3311,7 +3351,7 @@ final class AppModel: ObservableObject {
                                         manifest: built.manifest,
                                         delegate: delegate)
             } catch is CancellationError {
-                self.isStreamingAI = false
+                self.finishAssistantPlaceholder(id: assistantID)
                 return
             } catch {
                 if let idx = self.messages.firstIndex(where: { $0.id == assistantID }) {
@@ -3323,6 +3363,21 @@ final class AppModel: ObservableObject {
             self.aiTask = nil
             self.scheduleAIPersist()
         }
+    }
+
+    /// 联网检索 / 上下文构建期间被取消：把占位的气泡收尾，不留下「正在联网」。
+    private func finishAssistantPlaceholder(id: String) {
+        if let idx = messages.firstIndex(where: { $0.id == id }) {
+            messages[idx].isStreaming = false
+            if messages[idx].text.isEmpty { messages[idx].text = L("已停止") }
+            if messages[idx].webState == .searching {
+                messages[idx].webState = .failed
+                messages[idx].webNote = L("已停止联网检索。")
+            }
+        }
+        isStreamingAI = false
+        aiTask = nil
+        scheduleAIPersist()
     }
 
     private func completeAIResponse(id: String,
