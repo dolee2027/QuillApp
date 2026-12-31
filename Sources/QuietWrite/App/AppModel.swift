@@ -1587,8 +1587,8 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.async { [weak self] in self?.editor.makeFirstResponder() }
     }
 
-    func openSession(sectionIDs: [String], selected: String?, volumeLabels: [String: String] = [:]) {
-        saveEditorNow()
+    func openSession(sectionIDs: [String], selected: String?, volumeLabels: [String: String] = [:], saveChanges: Bool = true) {
+        if saveChanges { saveEditorNow() }
         flushNoteDraftIfNeeded()
         relatedReturnContext = nil
         relatedActiveHitID = nil

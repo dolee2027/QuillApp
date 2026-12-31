@@ -387,8 +387,10 @@ extension AppModel {
     private func writeDoc(_ doc: RichDoc, toSection sid: String, reloadAlways: Bool = false) {
         sectionDocs[sid] = doc
         try? projectStore?.saveDoc(doc, sectionID: sid)
-        if workspace == .writing, currentSessionIDs.contains(sid), reloadAlways || currentSessionIDs == [sid] {
-            openSession(sectionIDs: currentSessionIDs, selected: selectedNodeID)
+        if workspace == .writing, currentSessionIDs.contains(sid) {
+            // 写入前已保存过编辑器里的旧内容；重新挂载时不能再保存，
+            // 否则编辑器里尚未重载的旧正文会把刚写入的参考文献覆盖掉。
+            openSession(sectionIDs: currentSessionIDs, selected: selectedNodeID, saveChanges: false)
         } else if reloadAlways, workspace == .writing {
             selectSection(sid)
         }

@@ -138,6 +138,44 @@ struct BibliographyAppTests {
         #expect(model.sectionDocs[target]?.plainText.contains("(2016)") == true || model.sectionDocs[target]?.plainText.contains("〔待补：年份〕") == true)
     }
 
+    @Test func applyBibliographyUpdatesOpenEditorInsteadOfBeingOverwrittenByStaleText() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let info = try WorkStore.create(in: host.root, name: "测试工程")
+        let packageURL = try #require(info.packageURL)
+        let layout = LibraryLayout(workPackage: packageURL)
+        let store = try ProjectStore.create(in: layout, name: "测试书稿")
+        model.openWork(at: packageURL)
+        model.openProject(id: store.projectID)
+        let outline = try store.loadOutline()
+        let sid = try #require(OutlineTree.sectionIDs(in: outline).first)
+        model.notes = [Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。")]
+        let atom = try #require(model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: sid))
+        let ref = try #require(model.ensureReference(atomID: atom.id))
+        model.sectionDocs[sid] = RichDoc(paragraphs: [
+            Paragraph(id: "p1", runs: [TextRun(text: "正文"), marker(refID: ref.id, excerpt: "注意力是稀缺资源。")]),
+        ])
+        model.openSession(sectionIDs: [sid], selected: sid)
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(size: NSSize(width: 500, height: 10_000))
+        layoutManager.addTextContainer(textContainer)
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 800), textContainer: textContainer)
+        model.editor.attach(textView: tv, container: EditorContainerView())
+        #expect(tv.string.contains("正文"))
+
+        // 在打开的小节里点「插入到文末」：编辑器、内存与磁盘都要出现生成的参考文献，不能被旧正文覆盖。
+        let plan = model.makeBibliographyPlan(for: .sections([sid]))
+        let result = model.applyBibliography(plan: plan, style: .gbt7714, destination: .appendToEnd,
+                                             target: BibliographyTarget(id: "unused", title: "", detail: "", kind: .newSection))
+        #expect(result == sid)
+        #expect(tv.string.contains("深度工作"))
+        #expect(model.editor.currentMerged()?.flattened.plainText.contains("深度工作") == true)
+        #expect(store.loadDoc(sectionID: sid).plainText.contains("深度工作"))
+    }
+
     @Test func modelVerificationFillsDraftButDoesNotWriteWithoutConfirmation() async {
         let host = makeHost()
         defer { host.cleanup() }
