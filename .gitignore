@@ -15,9 +15,13 @@ run.log
 问题.md
 数据存储模式设计.md
 数据存储模式改造日志.md
+初步设计.md
+开发需求说明.md
 /image.png
 /image-*.png
-开发需求说明.md
+/协作草图-*.png
+/Quill*.drawio
+/Quill*.png
 
 # 本地配置与密钥（不要提交）
 .env
