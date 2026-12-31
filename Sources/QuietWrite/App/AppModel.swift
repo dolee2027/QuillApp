@@ -266,8 +266,6 @@ final class AppModel: ObservableObject {
     var citationPanelOrigin: RelatedReturnContext? = nil
     /// 规则文本防抖落盘任务。
     var citationRulesSaveTask: Task<Void, Never>? = nil
-    /// 离开正文去查看资料前，正文里最后的光标 / 选区与滚动位置；用于「引用所选到正文」回到原位插入。
-    var lastWritingPosition: RelatedReturnContext? = nil
     @Published var bibliographyRequest: BibliographyRequest? = nil
 
     var currentSessionIDs: [String] = []
@@ -425,8 +423,8 @@ final class AppModel: ObservableObject {
         noteEditor.onPickCitation = { [weak self] in
             self?.openCitationPicker()
         }
-        noteEditor.onQuoteToBody = { [weak self] in
-            self?.quoteSelectedNoteTextToBody()
+        noteEditor.onSaveSelectionAsCandidate = { [weak self] in
+            self?.saveSelectedNoteTextAsCandidate()
         }
 
         splitEditor.onDocumentChanged = { [weak self] merged in
@@ -723,7 +721,6 @@ final class AppModel: ObservableObject {
         citationPanelOrigin = nil
         citationPanelScope = .currentSection
         citationPanelQuery = ""
-        lastWritingPosition = nil
         relatedReturnContext = nil
         relatedActiveHitID = nil
         clearRelatedQuery()
@@ -2181,9 +2178,6 @@ final class AppModel: ObservableObject {
 
     func openNote(id: String, related: Bool = false) {
         if workspace == .note(id) { return }
-        if workspace == .writing, hasActiveSession {
-            lastWritingPosition = captureWorkspacePosition()
-        }
         if !related {
             relatedReturnContext = nil
             relatedActiveHitID = nil

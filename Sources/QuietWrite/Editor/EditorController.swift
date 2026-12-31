@@ -81,8 +81,8 @@ final class EditorController: NSObject, ObservableObject {
     var onPickCitation: (() -> Void)? {
         didSet { wireSelectionPrompt() }
     }
-    /// 资料里把所选文字连同引用编号插入正文。
-    var onQuoteToBody: (() -> Void)? {
+    /// 资料里把所选文字留作候选。
+    var onSaveSelectionAsCandidate: (() -> Void)? {
         didSet { wireSelectionPrompt() }
     }
 
@@ -159,11 +159,11 @@ final class EditorController: NSObject, ObservableObject {
         textView?.onContextMenuPickCitation = onPickCitation == nil ? nil : { [weak self] in
             self?.onPickCitation?()
         }
-        let quote: (() -> Void)? = onQuoteToBody == nil ? nil : { [weak self] in
-            self?.onQuoteToBody?()
+        let saveCandidate: (() -> Void)? = onSaveSelectionAsCandidate == nil ? nil : { [weak self] in
+            self?.onSaveSelectionAsCandidate?()
         }
-        textView?.onSelectionPromptQuoteToBody = quote
-        textView?.onContextMenuQuoteToBody = quote
+        textView?.onSelectionPromptSaveCandidate = saveCandidate
+        textView?.onContextMenuSaveCandidate = saveCandidate
     }
 
     /// 切换工程时清空当前正文，但保留仍挂在界面上的 NSTextView：
@@ -958,6 +958,8 @@ final class EditorController: NSObject, ObservableObject {
                 guard !text.isEmpty else { continue }
                 insertPastedText(text, style: style)
                 inserted = true
+            case .citation(let citation):
+                if insertCitation(citation) { inserted = true }
             case .image(let data, let ext, let scale, let alignment):
                 if insertImageData(data, ext: ext, preservedScale: scale, alignment: alignment) {
                     inserted = true

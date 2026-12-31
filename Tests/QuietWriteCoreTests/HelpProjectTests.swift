@@ -241,7 +241,7 @@ struct HelpProjectTests {
         let outline = try project.loadOutline()
         var numbered = 0
         for sid in OutlineTree.sectionIDs(in: outline) {
-            let doc = try project.loadDoc(sectionID: sid)
+            let doc = project.loadDoc(sectionID: sid)
             for paragraph in doc.paragraphs {
                 for run in paragraph.runs where !(run.attrs?.citation?.refID ?? "").isEmpty {
                     numbered += 1

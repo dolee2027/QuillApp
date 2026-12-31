@@ -20,7 +20,7 @@ public enum HelpProject {
     public static let workID = "work_help"
     public static let projectID = "proj_help"
     public static let researchProjectID = "res_help"
-    public static let contentVersion = 8
+    public static let contentVersion = 9
 
     static let noteDeepWork = "note_help_deepwork"
     static let noteAmusing = "note_help_amusing"
@@ -365,7 +365,7 @@ public enum HelpProject {
             p("help_research_04", .body, L("结果出现在 AI 栏：每条给出命中句和前后各一句、0–100 的相关性分数（点分数展开语义、关键词、邻近、使用信号四项因子）。「看原文」会临时打开资料并高亮命中句，按「返回正文」回到原来的小节、选区与滚动位置。")),
             citedQuote("help_research_05", L("从网上保存下来的内容也会放进资料区。示例资料里记着这条原则："), Quote.web1, cWeb1, L("。存为资料后，它和普通资料一样能被检索、引用，并在参考文献里按网络资料排版。")),
             p("help_research_06", .body, L("把相关查询里有用的句子点「留作候选」，它会出现在侧栏「引用 → 候选」里，还不占用正文编号；后面还有两条现成的候选可以试。")),
-            p("help_research_07", .body, L("如果在资料里直接看到想引用的句子，只需选中那一部分，右键「引用所选到正文」或点拖选浮签上的「引用到正文」：会回到离开正文前的位置，把所选原句和它对应的编号一起插进正文——引文在前、编号在后；点击编号即可跳回资料里的这句话。")),
+            p("help_research_07", .body, L("如果在资料里直接看到想引用的句子，只需选中那一部分，右键「把所选留作候选」或点拖选浮签上的「留作候选」，它会进入侧栏「引用 → 候选」。回到正文，在你想插入引文的位置放好光标，再打开引用面板的「候选」点「用于正文」，就会把所选原句和编号一起插入——引文在前、编号在后；点击编号即可跳回资料里的这句话。")),
         ]
 
         let cite: [Paragraph] = [
@@ -373,7 +373,7 @@ public enum HelpProject {
             p("help_cite_02", .body, L("主流程是「先写后连」：先把自己的话写顺，再选中要标出处的那句话（或那个数字），右键「添加出处…」或输入 /引用。选择器先给相关查询匹配，其次候选、再次最近使用；选定后编号 [1] 落在所选文字末尾，并建立与资料原文的双向连接。如果引用的原句还没写进正文，可以先把原句写进正文再选中它添加出处，或者直接在资料里选中后「引用所选到正文」。")),
             citedQuote("help_cite_03", L("如果原句已经在正文里，选中它再添加出处即可。比如把《深度工作》笔记里的这句写进正文："), Quote.deep1, cDeep1, L("。选中它并添加出处后，句末就会出现这个可点击的编号；点编号就能跳到资料原文里的这句话。")),
             citedQuote("help_cite_04", L("编号按正文阅读顺序自动排，不需要手动改序号。再看一条来自《娱乐至死》笔记的示例："), Quote.post1, cPost1, L("。无论它插在正文第几段，[n] 都会按出现顺序自动更新。")),
-            citedQuote("help_cite_05", L("资料里看到想引用的片段，也可以直接引用：在资料里选中它，右键「引用所选到正文」或点拖选浮签「引用到正文」，会回到正文并插入原句和编号。例如《金字塔原理》笔记里的这句："), Quote.minto1, cMinto1, L("。")),
+            citedQuote("help_cite_05", L("结构上可以记住八个字，示例资料里这句引自《金字塔原理》笔记："), Quote.minto1, cMinto1, L("。原句在前、编号在后，这也是引用插进正文后的标准样子。")),
             Paragraph(id: "help_cite_06", style: .body, runs: [
                 TextRun(text: L("引用多了也不必手改序号，示例资料里的提醒是：「") + Quote.attn3 + L("」")),
                 TextRun(text: cAttn3.label, attrs: InlineAttrs(citation: cAttn3)),

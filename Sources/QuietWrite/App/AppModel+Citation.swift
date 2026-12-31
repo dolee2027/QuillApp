@@ -150,11 +150,11 @@ extension AppModel {
     }
 
 
-    // MARK: - Quote selected note text into body
+    // MARK: - Save selected note text as candidate
 
-    /// 在资料里选中一段原文后，把它连同引用编号 `[n]` 插入正文：引文文字在前，编号紧随其后。
-    /// 回到离开正文前的位置插入（优先相关查询的返回位置，其次最后一次正文位置）。
-    func quoteSelectedNoteTextToBody() {
+    /// 在资料里选中一段原文后，把它留作候选（不直接插入正文，也不绑定章节）。
+    /// 之后回到正文，在想要的位置放好光标，再从侧栏「引用 → 候选」里点「用于正文」插入「原句[n]」。
+    func saveSelectedNoteTextAsCandidate() {
         guard settings.enableCitation else {
             setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
             return
@@ -167,63 +167,20 @@ extension AppModel {
         let selected = noteEditor.text(in: sel)
         let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
         guard sel.length > 0, !trimmed.isEmpty, let made = CitationExcerpt.make(from: trimmed) else {
-            setStatus(L("先在资料里选中要引用的文字，再插入为引用。"))
+            setStatus(L("先在资料里选中要引用的文字，再留作候选。"))
             return
         }
-        let quoteText = CitationExcerpt.normalize(trimmed)
+        if let existing = citations.atom(forNoteID: sourceNoteID, excerpt: made.excerpt) {
+            if candidateAtomsInWarehouse.contains(where: { $0.id == existing.id }) {
+                setStatus(L("这条已经留作候选，可在侧栏「引用 → 候选」里使用。"))
+            } else {
+                setStatus(L("这条摘录已经被引用，可在侧栏「引用 → 已选用」里查看。"))
+            }
+            return
+        }
         let locator = CitationLocator(charStart: sel.location, charEnd: sel.location + sel.length)
-        let sourceTitle = citationTitle(for: sourceNoteID)
-        let related = relatedReturnContext
-        let saved = lastWritingPosition
-        let fallbackToEnd = related == nil && saved == nil
-
-        let insert: () -> Void = { [weak self] in
-            guard let self else { return }
-            guard self.workspace == .writing, self.editor.textView != nil else {
-                self.setStatus(L("请先回到正文再插入引文。"))
-                return
-            }
-            let target = self.editor
-            let total = (target.textView?.string as NSString?)?.length ?? 0
-            let current = target.selectedRange()
-            let at = fallbackToEnd ? total : min(current.location + current.length, total)
-            target.jump(toUTF16: at)
-            guard let atom = self.ensureAtom(noteID: sourceNoteID,
-                                             excerpt: made.excerpt,
-                                             locator: locator,
-                                             sectionID: self.currentWritingSectionID),
-                  let reference = self.ensureReference(atomID: atom.id) else {
-                self.setStatus(L("插入引文失败：无法建立引用。"))
-                return
-            }
-            let citation = CitationRef(noteID: sourceNoteID,
-                                       label: "[0]",
-                                       excerpt: made.excerpt,
-                                       excerptHash: made.hash,
-                                       locator: locator,
-                                       refID: reference.id)
-            guard target.insertQuote(quoteText, citation: citation) else {
-                self.setStatus(L("插入引文失败：请先回到正文。"))
-                return
-            }
-            self.setStatus(LF("已把「%@」的所选文字作为引文插入正文。", sourceTitle))
-        }
-
-        if let related {
-            relatedReturnContext = nil
-            relatedActiveHitID = nil
-            lastWritingPosition = nil
-            restoreWorkspacePosition(related, completion: insert)
-        } else if let saved {
-            lastWritingPosition = nil
-            restoreWorkspacePosition(saved, completion: insert)
-        } else {
-            returnToWriting()
-            DispatchQueue.main.async { [weak self] in
-                self?.editor.jump(toUTF16: (self?.editor.textView?.string as NSString?)?.length ?? 0)
-                insert()
-            }
-        }
+        _ = ensureAtom(noteID: sourceNoteID, excerpt: made.excerpt, locator: locator, sectionID: nil)
+        setStatus(LF("已把「%@」的所选文字留作候选，可在侧栏「引用 → 候选」里用于正文。", citationTitle(for: sourceNoteID)))
     }
 
     // MARK: - Picker

@@ -15,7 +15,7 @@
 import SwiftUI
 import QuietWriteCore
 
-/// 鼠标拖选结束后出现的小浮签：添加到对话、相关查询；在资料里还会多一个「引用到正文」。
+/// 鼠标拖选结束后出现的小浮签：添加到对话、相关查询；在资料里还会多一个「留作候选」。
 /// 只锚定在选区末端（顺向拖选时的落点）下方或选区起端（逆向拖选时的落点）上方，
 /// 与鼠标选择方向一致，不盖住选区本身。
 enum SelectionPromptPlacement {
@@ -75,11 +75,11 @@ struct SelectionPromptView: View {
     let theme: AppTheme
     var onAddToAI: () -> Void
     var onRelatedQuery: (() -> Void)? = nil
-    var onQuoteToBody: (() -> Void)? = nil
+    var onSaveCandidate: (() -> Void)? = nil
 
     @State private var hoveringAdd = false
     @State private var hoveringRelated = false
-    @State private var hoveringQuote = false
+    @State private var hoveringCandidate = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -100,15 +100,15 @@ struct SelectionPromptView: View {
                     action: onRelatedQuery
                 )
             }
-            if let onQuoteToBody {
+            if let onSaveCandidate {
                 Rectangle()
                     .fill(theme.noteStroke.opacity(0.55))
                     .frame(width: 1, height: 14)
                 promptButton(
-                    title: L("引用到正文"),
-                    symbol: "text.quote",
-                    hovering: $hoveringQuote,
-                    action: onQuoteToBody
+                    title: L("留作候选"),
+                    symbol: "bookmark",
+                    hovering: $hoveringCandidate,
+                    action: onSaveCandidate
                 )
             }
         }

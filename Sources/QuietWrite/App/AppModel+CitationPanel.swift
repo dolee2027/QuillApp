@@ -45,7 +45,7 @@ enum CitationCategory: String, CaseIterable, Identifiable {
 
     var blurb: String {
         switch self {
-        case .candidates: return L("相关查询里留作候选的句子，还没引用到正文")
+        case .candidates: return L("相关查询或资料选区留下的句子，还没插入正文")
         case .used: return L("项目正文与资料里已经带编号的引用，可双向跳转")
         case .pending: return L("待补出处，或来源已改动、缺失的引用")
         case .rules: return L("引用规则与写作约定")
@@ -401,7 +401,12 @@ extension AppModel {
                 if !belongsToNote { return false }
             case .currentSection, .selection:
                 if let scopeIDs {
-                    guard let sid = atom.sectionID, scopeIDs.contains(sid) else { return false }
+                    if isNoteWorkspace {
+                        guard let sid = atom.sectionID, scopeIDs.contains(sid) else { return false }
+                    } else if let sid = atom.sectionID {
+                        // 资料选区留下的未归属候选（sectionID 为空）在所有正文范围都可见。
+                        guard scopeIDs.contains(sid) else { return false }
+                    }
                 }
             }
             if needle.isEmpty { return true }
@@ -462,42 +467,75 @@ extension AppModel {
         }
     }
 
-    /// 候选「用于正文」：回到它所属的小节，在当前选区末尾（或光标处）落下编号。
+    /// 候选「用于正文」：回到正文（优先引用面板打开前的光标位置）并插入「原句[n]」。
     func useCandidateAtom(_ atom: CitationAtom) {
         guard settings.enableCitation else {
             setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
             return
         }
-        let panelOpen = citationPanelCategory != nil
-        if panelOpen { suspendCitationPanelForNavigation() }
-        // 候选是在某条资料里留下时，回到那条资料插入；否则回到项目正文对应小节。
+        if citationPanelCategory != nil {
+            flushCitationRulesIfNeeded()
+            let origin = citationPanelOrigin
+            citationPanelCategory = nil
+            citationSuspendedCategory = nil
+            citationPanelOrigin = nil
+            if let origin {
+                restoreWorkspacePosition(origin, forceReload: true) { [weak self] in
+                    self?.insertCandidateAtomAsQuote(atom)
+                }
+                return
+            }
+        }
+        // 候选是在某条资料里留作候选的：回到那条资料插入；否则回到项目正文。
         if let noteID = atom.sectionID, notes.contains(where: { $0.id == noteID }) || noteDraft?.id == noteID {
             if !(isNoteWorkspace && selectedNoteID == noteID) {
                 openNote(id: noteID)
             }
-            DispatchQueue.main.async { [weak self] in self?.insertAtomAtCaret(atom) }
+            DispatchQueue.main.async { [weak self] in self?.insertCandidateAtomAsQuote(atom) }
             return
         }
         let preferred = atom.sectionID.flatMap { node(id: $0)?.kind == .section ? $0 : nil }
-        let target: String?
         if workspace == .writing, hasActiveSession, preferred == nil || currentSessionIDs.contains(preferred ?? "") {
-            target = nil
+            DispatchQueue.main.async { [weak self] in self?.insertCandidateAtomAsQuote(atom) }
+        } else if let preferred, node(id: preferred) != nil {
+            selectSection(preferred)
+            DispatchQueue.main.async { [weak self] in self?.insertCandidateAtomAsQuote(atom) }
+        } else if !hasActiveSession, let first = OutlineTree.sectionIDs(in: outline).first {
+            selectSection(first)
+            DispatchQueue.main.async { [weak self] in self?.insertCandidateAtomAsQuote(atom) }
         } else {
-            target = preferred ?? OutlineTree.sectionIDs(in: outline).first
-        }
-        if let target {
-            selectSection(target)
-            DispatchQueue.main.async { [weak self] in self?.insertAtomAtCaret(atom) }
-        } else {
-            DispatchQueue.main.async { [weak self] in self?.insertAtomAtCaret(atom) }
+            DispatchQueue.main.async { [weak self] in self?.insertCandidateAtomAsQuote(atom) }
         }
     }
 
-    private func insertAtomAtCaret(_ atom: CitationAtom) {
+    private func insertCandidateAtomAsQuote(_ atom: CitationAtom, attempt: Int = 0) {
         let controller = activeEditor
+        guard controller.textView != nil else {
+            if attempt < 8 {
+                DispatchQueue.main.async { [weak self] in self?.insertCandidateAtomAsQuote(atom, attempt: attempt + 1) }
+            } else {
+                setStatus(L("请先回到正文或资料，再使用候选。"))
+            }
+            return
+        }
+        guard let reference = ensureReference(atomID: atom.id) else {
+            setStatus(L("插入候选失败：无法建立引用。"))
+            return
+        }
+        let citation = CitationRef(noteID: atom.noteID,
+                                   label: "[0]",
+                                   excerpt: atom.excerpt,
+                                   excerptHash: atom.excerptHash,
+                                   locator: atom.locator,
+                                   refID: reference.id)
         let sel = controller.selectedRange()
-        let at = sel.length > 0 ? sel.location + sel.length : nil
-        _ = insertCitationReference(noteID: atom.noteID, excerpt: atom.excerpt, locator: atom.locator, at: at)
+        let at = sel.length > 0 ? sel.location + sel.length : sel.location
+        controller.jump(toUTF16: at)
+        if controller.insertQuote(atom.excerpt, citation: citation) {
+            setStatus(isNoteWorkspace ? L("已把候选作为引文插入资料。") : L("已把候选作为引文插入正文。"))
+        } else {
+            setStatus(L("插入候选失败。"))
+        }
     }
 
     func removeCandidateAtom(_ atom: CitationAtom) {

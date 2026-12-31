@@ -25,9 +25,11 @@ enum TableEditCommand: Equatable {
     case deleteColumn
 }
 
-/// 复制 / 粘贴时的一段内容：文字段带段落样式，图片段携带原图数据与可选缩放/对齐。
+/// 复制 / 粘贴时的一段内容：文字段带段落样式，引用段携带完整 CitationRef，图片段携带原图数据与可选缩放/对齐。
+/// 三段都能在应用内复制粘贴与拖动移动时原样保留，引用编号不会因为移动位置退化成普通数字。
 enum QWPasteSegment {
     case text(String, ParagraphStyle)
+    case citation(CitationRef)
     case image(data: Data, ext: String, scale: Double?, alignment: ParagraphAlignment?)
 }
 
@@ -67,12 +69,12 @@ final class CompositionTextView: NSTextView {
     var onContextMenuAddSelectionToAI: (() -> Void)?
     var onContextMenuRelatedQuery: (() -> Void)?
     var onContextMenuPickCitation: (() -> Void)?
-    /// 资料里选中一段文字后：把所选原文连同引用编号插入正文。
-    var onContextMenuQuoteToBody: (() -> Void)?
+    /// 资料里选中一段文字后：把所选原文留作候选。
+    var onContextMenuSaveCandidate: (() -> Void)?
     /// 鼠标拖选后浮签上的动作。
     var onSelectionPromptAddToAI: (() -> Void)?
     var onSelectionPromptRelatedQuery: (() -> Void)?
-    var onSelectionPromptQuoteToBody: (() -> Void)?
+    var onSelectionPromptSaveCandidate: (() -> Void)?
 
     private var selectionPromptHost: NSHostingView<SelectionPromptView>?
     private var isTrackingMouseSelection = false
@@ -120,7 +122,7 @@ final class CompositionTextView: NSTextView {
         super.mouseDown(with: event)
         isTrackingMouseSelection = false
         guard let window,
-              onSelectionPromptAddToAI != nil || onSelectionPromptRelatedQuery != nil || onSelectionPromptQuoteToBody != nil else { return }
+              onSelectionPromptAddToAI != nil || onSelectionPromptRelatedQuery != nil || onSelectionPromptSaveCandidate != nil else { return }
         let endPoint = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let moved = hypot(endPoint.x - downPoint.x, endPoint.y - downPoint.y) > 3
         let range = selectedRange()
@@ -150,11 +152,11 @@ final class CompositionTextView: NSTextView {
             self.dismissSelectionPrompt()
             self.onSelectionPromptRelatedQuery?()
         }
-        let quote: (() -> Void)? = onSelectionPromptQuoteToBody == nil ? nil : { [weak self] in
+        let saveCandidate: (() -> Void)? = onSelectionPromptSaveCandidate == nil ? nil : { [weak self] in
             guard let self else { return }
             self.window?.makeFirstResponder(self)
             self.dismissSelectionPrompt()
-            self.onSelectionPromptQuoteToBody?()
+            self.onSelectionPromptSaveCandidate?()
         }
         let prompt = SelectionPromptView(
             theme: qwTheme,
@@ -165,7 +167,7 @@ final class CompositionTextView: NSTextView {
                 self.onSelectionPromptAddToAI?()
             },
             onRelatedQuery: related,
-            onQuoteToBody: quote
+            onSaveCandidate: saveCandidate
         )
         let host = NSHostingView(rootView: prompt)
         let size = host.fittingSize
@@ -718,11 +720,11 @@ final class CompositionTextView: NSTextView {
         pickItem.isEnabled = hasText && onContextMenuPickCitation != nil && qwSettings.enableCitation
         menu.addItem(pickItem)
 
-        if hasSelection, onContextMenuQuoteToBody != nil, qwSettings.enableCitation {
-            let quoteItem = NSMenuItem(title: L("引用所选到正文"), action: #selector(qwMenuQuoteToBody(_:)), keyEquivalent: "")
-            quoteItem.target = self
-            quoteItem.isEnabled = true
-            menu.addItem(quoteItem)
+        if hasSelection, onContextMenuSaveCandidate != nil, qwSettings.enableCitation {
+            let candidateItem = NSMenuItem(title: L("把所选留作候选"), action: #selector(qwMenuSaveCandidate(_:)), keyEquivalent: "")
+            candidateItem.target = self
+            candidateItem.isEnabled = true
+            menu.addItem(candidateItem)
         }
 
         let aiRoot = NSMenuItem(title: L("AI 写作"), action: nil, keyEquivalent: "")
@@ -850,9 +852,9 @@ final class CompositionTextView: NSTextView {
         onContextMenuPickCitation?()
     }
 
-    @objc private func qwMenuQuoteToBody(_ sender: NSMenuItem) {
+    @objc private func qwMenuSaveCandidate(_ sender: NSMenuItem) {
         window?.makeFirstResponder(self)
-        onContextMenuQuoteToBody?()
+        onContextMenuSaveCandidate?()
     }
 
     @objc private func qwMenuAIAction(_ sender: NSMenuItem) {
@@ -956,8 +958,11 @@ final class CompositionTextView: NSTextView {
             pb.setData(payload, forType: .qwRichContent)
         }
         let plain = segments.compactMap { seg -> String? in
-            if case .text(let s, _) = seg { return s }
-            return nil
+            switch seg {
+            case .text(let s, _): return s
+            case .citation(let citation): return citation.label
+            default: return nil
+            }
         }.joined()
         if !plain.isEmpty { pb.setString(plain, forType: .string) }
         if let rtf = Self.rtfData(from: substring) {
@@ -1002,6 +1007,48 @@ final class CompositionTextView: NSTextView {
         insertText(text, replacementRange: selectedRange())
     }
 
+    // MARK: - Pasteboard helpers (also used by drag / cut / paste)
+
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        var types = super.writablePasteboardTypes
+        if !types.contains(.qwRichContent) { types.insert(.qwRichContent, at: 0) }
+        return types
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if type == .qwRichContent {
+            let sel = selectedRange()
+            guard sel.length > 0, let storage = textStorage else { return false }
+            let segments = Self.segments(from: storage.attributedSubstring(from: sel))
+            guard let payload = Self.archive(segments: segments) else { return false }
+            pboard.setData(payload, forType: .qwRichContent)
+            return true
+        }
+        return super.writeSelection(to: pboard, type: type)
+    }
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        var types = super.readablePasteboardTypes
+        if !types.contains(.qwRichContent) { types.insert(.qwRichContent, at: 0) }
+        return types
+    }
+
+    /// 让视图内拖动 / 跨视图拖放也接受本应用富内容，由 readSelection 还原引用载荷。
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        var types = super.acceptableDragTypes
+        if !types.contains(.qwRichContent) { types.insert(.qwRichContent, at: 0) }
+        return types
+    }
+
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if type == .qwRichContent {
+            guard let data = pboard.data(forType: .qwRichContent),
+                  let segments = Self.unarchive(segmentsFrom: data), !segments.isEmpty else { return false }
+            return onPasteRichSegments?(segments) ?? false
+        }
+        return super.readSelection(from: pboard, type: type)
+    }
+
     // MARK: - Pasteboard helpers
 
     private struct QWPasteboardPayload: Codable {
@@ -1013,6 +1060,7 @@ final class CompositionTextView: NSTextView {
             let ext: String?
             let scale: Double?
             let alignment: String?
+            let citation: String?
         }
         let segments: [Segment]
     }
@@ -1023,29 +1071,28 @@ final class CompositionTextView: NSTextView {
         let paraRanges = AttributedCodec.paragraphRanges(in: ns, range: NSRange(location: 0, length: ns.length))
         var result: [QWPasteSegment] = []
         for para in paraRanges {
-            let attrs = attributed.attributes(at: para.location, effectiveRange: nil)
-            let style = AttributedCodec.style(from: attrs)
-            let alignment = AttributedCodec.alignment(from: attrs)
-            var cursor = para.location
-            attributed.enumerateAttribute(.attachment, in: para, options: []) { value, range, _ in
-                guard let attachment = value as? NSTextAttachment else { return }
-                if range.location > cursor {
-                    let before = ns.substring(with: NSRange(location: cursor, length: range.location - cursor))
-                    if !before.isEmpty { result.append(.text(before, style)) }
+            let paraAttrs = attributed.attributes(at: para.location, effectiveRange: nil)
+            let style = AttributedCodec.style(from: paraAttrs)
+            let alignment = AttributedCodec.alignment(from: paraAttrs)
+            attributed.enumerateAttributes(in: para, options: []) { attrs, range, _ in
+                if let attachment = attrs[.attachment] as? NSTextAttachment {
+                    if let image = attachmentImageData(attachment) {
+                        let qwRef = attachment as? QWImageAttachment
+                        let keepAlignment = qwRef != nil ? (alignment ?? .center) : nil
+                        result.append(.image(data: image.data, ext: image.ext, scale: qwRef?.ref.scale, alignment: keepAlignment))
+                    } else {
+                        let fallback = ns.substring(with: range)
+                        if !fallback.isEmpty { result.append(.text(fallback, style)) }
+                    }
+                    return
                 }
-                if let image = attachmentImageData(attachment) {
-                    let qwRef = attachment as? QWImageAttachment
-                    let keepAlignment = qwRef != nil ? (alignment ?? .center) : nil
-                    result.append(.image(data: image.data, ext: image.ext, scale: qwRef?.ref.scale, alignment: keepAlignment))
-                } else {
-                    let fallback = ns.substring(with: range)
-                    if !fallback.isEmpty { result.append(.text(fallback, style)) }
+                if let data = attrs[.qwCitationPayload] as? Data,
+                   let citation = try? JSONCoding.decode(CitationRef.self, from: data) {
+                    result.append(.citation(citation))
+                    return
                 }
-                cursor = range.upperBound
-            }
-            if cursor < para.upperBound {
-                let tail = ns.substring(with: NSRange(location: cursor, length: para.upperBound - cursor))
-                if !tail.isEmpty { result.append(.text(tail, style)) }
+                let text = ns.substring(with: range)
+                if !text.isEmpty { result.append(.text(text, style)) }
             }
         }
         return result
@@ -1056,11 +1103,18 @@ final class CompositionTextView: NSTextView {
             switch seg {
             case .text(let text, let style):
                 return QWPasteboardPayload.Segment(kind: "text", text: text, style: style.rawValue,
-                                                   data: nil, ext: nil, scale: nil, alignment: nil)
+                                                   data: nil, ext: nil, scale: nil, alignment: nil,
+                                                   citation: nil)
+            case .citation(let citation):
+                let encoded = (try? JSONCoding.encode(citation))?.base64EncodedString()
+                return QWPasteboardPayload.Segment(kind: "citation", text: citation.label, style: nil,
+                                                   data: nil, ext: nil, scale: nil, alignment: nil,
+                                                   citation: encoded)
             case .image(let data, let ext, let scale, let alignment):
                 return QWPasteboardPayload.Segment(kind: "image", text: nil, style: nil,
                                                    data: data.base64EncodedString(), ext: ext,
-                                                   scale: scale, alignment: alignment?.rawValue)
+                                                   scale: scale, alignment: alignment?.rawValue,
+                                                   citation: nil)
             }
         }
         return try? JSONEncoder().encode(QWPasteboardPayload(segments: encoded))
@@ -1071,6 +1125,11 @@ final class CompositionTextView: NSTextView {
         return payload.segments.compactMap { seg in
             if seg.kind == "text", let text = seg.text {
                 return .text(text, seg.style.flatMap(ParagraphStyle.init(rawValue:)) ?? .body)
+            }
+            if seg.kind == "citation", let base64 = seg.citation,
+               let raw = Data(base64Encoded: base64),
+               let citation = try? JSONCoding.decode(CitationRef.self, from: raw) {
+                return .citation(citation)
             }
             if seg.kind == "image", let base64 = seg.data, let raw = Data(base64Encoded: base64) {
                 return .image(data: raw, ext: seg.ext ?? "png", scale: seg.scale,

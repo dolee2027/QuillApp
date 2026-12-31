@@ -378,7 +378,7 @@ struct CitationPanelView: View {
                 let atoms = model.filteredCandidateAtoms(scope: activeScope, query: needle)
                 if atoms.isEmpty {
                     panelEmptyState(title: needle.isEmpty ? L("这个范围里还没有候选") : L("没有匹配的候选"),
-                                    subtitle: needle.isEmpty ? L("在正文里选中句子做「相关查询」，把有用的句子「留作候选」，它们会出现在这里。") : L("换个关键词或范围试试。"))
+                                    subtitle: needle.isEmpty ? L("做「相关查询」或在资料里选中文字「留作候选」，它们会出现在这里；回到正文在光标处点「用于正文」即可插入引文与编号。") : L("换个关键词或范围试试。"))
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
@@ -673,7 +673,7 @@ private struct CandidateRow: View {
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(model.theme.accent.opacity(0.11)))
                 }
                 .buttonStyle(.plain)
-                .help(L("回到正文，把编号落在此刻的选区末尾或光标处"))
+                .help(L("回到正文，在当前选区末尾或光标处插入原句与编号"))
                 Button {
                     model.removeCandidateAtom(atom)
                 } label: {
