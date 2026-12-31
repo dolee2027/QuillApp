@@ -35,17 +35,22 @@ struct SidebarView: View {
                 case .research:
                     ResearchSidebarView()
                 case .support:
-                    SupportPanelView()
+                    CitationSidebarView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CitationSidebarToggleBar()
         }
         .background(model.theme.sidebarBackground)
     }
 
+    private var visibleTabs: [SidebarTab] {
+        SidebarTab.allCases.filter { $0 != .support || model.settings.enableCitation }
+    }
+
     private var sidebarTabs: some View {
         HStack(spacing: 2) {
-            ForEach(SidebarTab.allCases) { tab in
+            ForEach(visibleTabs) { tab in
                 Button {
                     model.selectSidebarTab(tab)
                 } label: {

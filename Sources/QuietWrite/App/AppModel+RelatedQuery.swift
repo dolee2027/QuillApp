@@ -152,6 +152,10 @@ extension AppModel {
 
     /// 把命中句留作候选：进入库级引用仓的原子列表（按资料 + 摘录去重）。
     func saveRelatedCandidate(_ hit: RetrievedSnippet) {
+        guard settings.enableCitation else {
+            setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
+            return
+        }
         let excerpt = hit.hitSentence.isEmpty ? hit.text : hit.hitSentence
         let trimmed = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let made = CitationExcerpt.make(from: trimmed) else { return }
@@ -168,6 +172,10 @@ extension AppModel {
 
     /// 把命中句引用到正文：编号落在所选文字末尾，不吞掉选区。
     func citeRelatedHit(_ hit: RetrievedSnippet) {
+        guard settings.enableCitation else {
+            setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
+            return
+        }
         let excerpt = hit.hitSentence.isEmpty ? hit.text : hit.hitSentence
         let insert: () -> Void = { [weak self] in
             guard let self else { return }

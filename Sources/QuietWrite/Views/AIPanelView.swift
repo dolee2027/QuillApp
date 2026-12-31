@@ -1031,10 +1031,10 @@ private struct RelatedHitCard: View {
                 AITextActionButton(title: L("看原文")) {
                     model.openHitSource(hit)
                 }
-                AITextActionButton(title: L("引用到正文"), disabled: model.currentWork == nil) {
+                AITextActionButton(title: L("引用到正文"), disabled: model.currentWork == nil || !model.settings.enableCitation) {
                     model.citeRelatedHit(hit)
                 }
-                AITextActionButton(title: L("留作候选")) {
+                AITextActionButton(title: L("留作候选"), disabled: !model.settings.enableCitation) {
                     model.saveRelatedCandidate(hit)
                 }
                 Spacer(minLength: 0)

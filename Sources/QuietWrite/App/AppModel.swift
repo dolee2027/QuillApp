@@ -249,6 +249,8 @@ final class AppModel: ObservableObject {
     /// 库级引用仓（原子、引用、规则、来源作品），真源是工程包内的 `引用/` 目录。
     @Published var citations: CitationWorkspace = CitationWorkspace()
     @Published var citationPickerRequest: CitationPickerRequest? = nil
+    /// 主区域正在显示的引用管理面板；nil 表示正常显示正文/大纲/资料。
+    @Published var citationPanelCategory: CitationCategory? = nil
 
     var currentSessionIDs: [String] = []
     private var snapshotTakenThisSession = false
@@ -338,7 +340,7 @@ final class AppModel: ObservableObject {
         setupObservers()
         setupMouseMonitor()
         if let savedTab = SidebarTab.fromStored(settings.lastSidebarTab) {
-            sidebarTab = savedTab
+            sidebarTab = savedTab == .support && !settings.enableCitation ? .project : savedTab
         }
         // 优先打开上次的工程；否则打开文库内最近创建的工程；一个工程都没有时停在工程首页。
         if let lastID = settings.lastWorkID, let work = works.first(where: { $0.id == lastID }) {
@@ -504,6 +506,11 @@ final class AppModel: ObservableObject {
         L10n.language = newSettings.language
         settings = newSettings
         try? settingsStore.save(newSettings)
+        // 关闭引用后不应继续停在「引用」页签或引用面板上。
+        if !newSettings.enableCitation {
+            if sidebarTab == .support { sidebarTab = .project }
+            citationPanelCategory = nil
+        }
         focus.setBackground(theme.nsWindowBackground)
         if editor.textView != nil {
             editor.applyPresentation(settings: newSettings, theme: theme)
@@ -1538,11 +1545,12 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.async { [weak self] in self?.editor.makeFirstResponder() }
     }
 
-    private func openSession(sectionIDs: [String], selected: String?, volumeLabels: [String: String] = [:]) {
+    func openSession(sectionIDs: [String], selected: String?, volumeLabels: [String: String] = [:]) {
         saveEditorNow()
         flushNoteDraftIfNeeded()
         relatedReturnContext = nil
         relatedTask?.cancel()
+        citationPanelCategory = nil
         noteEditor.detach()
         selectedNodeID = selected
         workspace = .writing
@@ -1598,7 +1606,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func saveEditorNow() {
+    func saveEditorNow() {
         saveTask?.cancel()
         saveTask = nil
         guard let store = projectStore, !currentSessionIDs.isEmpty else {
@@ -2120,6 +2128,7 @@ final class AppModel: ObservableObject {
     func openNote(id: String, related: Bool = false) {
         if workspace == .note(id) { return }
         if !related { relatedReturnContext = nil }
+        citationPanelCategory = nil
         recordNavigation(to: .note(id))
         saveEditorNow()
         flushNoteDraftIfNeeded()

@@ -705,7 +705,7 @@ final class CompositionTextView: NSTextView {
 
         let pickItem = NSMenuItem(title: L("添加出处…"), action: #selector(qwMenuPickCitation(_:)), keyEquivalent: "")
         pickItem.target = self
-        pickItem.isEnabled = hasText && onContextMenuPickCitation != nil
+        pickItem.isEnabled = hasText && onContextMenuPickCitation != nil && qwSettings.enableCitation
         menu.addItem(pickItem)
 
         let aiRoot = NSMenuItem(title: L("AI 写作"), action: nil, keyEquivalent: "")

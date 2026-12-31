@@ -310,6 +310,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var focusHighlight: FocusHighlight = .off
     public var cooperativeMode: Bool = true
     public var enableRetrieval: Bool = true
+    /// 引用：关闭后隐藏侧栏「引用」页签并停用新增引用入口，已有编号仍显示可核对。
+    public var enableCitation: Bool = true
     public var includeSectionInContext: Bool = false
     public var chat: ChatConfig = ChatConfig()
     /// 已保存的多套模型配置；`activeChatProfileID` 指向当前使用的一套，`chat` 始终与其同步（兼容旧逻辑）。
@@ -379,6 +381,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             ?? (savedDim > 0.01 ? .paragraph : .off)
         cooperativeMode = try c.decodeIfPresent(Bool.self, forKey: .cooperativeMode) ?? true
         enableRetrieval = try c.decodeIfPresent(Bool.self, forKey: .enableRetrieval) ?? true
+        enableCitation = try c.decodeIfPresent(Bool.self, forKey: .enableCitation) ?? true
         includeSectionInContext = try c.decodeIfPresent(Bool.self, forKey: .includeSectionInContext) ?? false
         chat = try c.decodeIfPresent(ChatConfig.self, forKey: .chat) ?? ChatConfig()
         chatProfiles = try c.decodeIfPresent([ChatProfile].self, forKey: .chatProfiles) ?? []

@@ -1,0 +1,171 @@
+// Copyright 2026 Quill contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Testing
+import AppKit
+@testable import QuietWrite
+import QuietWriteCore
+
+@MainActor
+@Suite("Citation panel")
+struct CitationPanelTests {
+    private struct TempHost {
+        let model: AppModel
+        let root: URL
+        let previousRoot: String?
+
+        func cleanup() {
+            if let previousRoot {
+                UserDefaults.standard.set(previousRoot, forKey: LibraryLayout.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LibraryLayout.defaultsKey)
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    private func makeHost() -> TempHost {
+        _ = NSApplication.shared
+        let previous = UserDefaults.standard.string(forKey: LibraryLayout.defaultsKey)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quill-citation-panel-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        LibraryLayout.setResolvedRoot(root)
+        return TempHost(model: AppModel(), root: root, previousRoot: previous)
+    }
+
+    private func numberedMarker(refID: String, label: String = "[1]", noteID: String = "n1", excerpt: String) -> TextRun {
+        TextRun(text: label,
+                attrs: InlineAttrs(citation: CitationRef(noteID: noteID,
+                                                         label: label,
+                                                         excerpt: excerpt,
+                                                         excerptHash: CitationExcerpt.hash(excerpt),
+                                                         refID: refID)))
+    }
+
+    @Test func sidebarToggleHidesCitationTabAndKeepsData() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.selectSidebarTab(.support, refresh: false)
+        #expect(model.sidebarTab == .support)
+        #expect(model.settings.enableCitation)
+
+        model.toggleCitationSidebar()
+        #expect(!model.settings.enableCitation)
+        #expect(model.sidebarTab == .project)
+        #expect(model.citationFolderCounts == CitationFolderCounts())
+
+        model.toggleCitationSidebar()
+        #expect(model.settings.enableCitation)
+    }
+
+    @Test func folderCountsDeriveFromDocumentsAndWarehouse() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [
+            OutlineNode(id: "f1", title: "第一卷", kind: .folder, children: [
+                OutlineNode(id: "s1", title: "第一节", kind: .section),
+                OutlineNode(id: "s2", title: "第二节", kind: .section),
+            ]),
+        ]
+        let note = Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。另一句。")
+        model.notes = [note]
+
+        // 一条已选用引用（新式编号），一条候选（未使用），一条待补出处。
+        let usedAtom = model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: "s1")
+        let usedRef = model.ensureReference(atomID: usedAtom?.id ?? "")
+        _ = model.ensureAtom(noteID: "n1", excerpt: "另一句。", sectionID: "s2")
+        model.sectionDocs = [
+            "s1": RichDoc(paragraphs: [
+                Paragraph(id: "p1", runs: [
+                    TextRun(text: "正文"),
+                    numberedMarker(refID: usedRef?.id ?? "", excerpt: "注意力是稀缺资源。"),
+                    TextRun(text: " ", attrs: InlineAttrs(citation: CitationResolver.pending())),
+                ]),
+            ]),
+            "s2": RichDoc(paragraphs: [Paragraph(id: "p2", runs: [TextRun(text: "空白")])]),
+        ]
+
+        let counts = model.citationFolderCounts
+        #expect(counts.candidates == 1)
+        #expect(counts.used == 1)
+        #expect(counts.pending == 1)
+        #expect(counts.rules == 0)
+
+        let usedItem = model.supportUsedCitations[0]
+        #expect(model.citationDisplayLabel(for: usedItem) == "[1]")
+
+        // 候选排除已选用
+        #expect(model.candidateAtomsInWarehouse.count == 1)
+        #expect(model.candidateAtomsInWarehouse.first?.excerpt == "另一句。")
+    }
+
+    @Test func scopeFiltersMapToSections() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [
+            OutlineNode(id: "f1", title: "第一卷", kind: .folder, children: [
+                OutlineNode(id: "s1", title: "第一节", kind: .section),
+                OutlineNode(id: "s2", title: "第二节", kind: .section),
+            ]),
+            OutlineNode(id: "s3", title: "第二节", kind: .section),
+        ]
+        model.currentSessionIDs = ["s1"]
+        model.selectedNodeID = "s1"
+        #expect(model.citationScopeSectionIDs(.currentSection) == ["s1"])
+        #expect(model.citationScopeSectionIDs(.project) == nil)
+
+        model.selectedBinderNodes = ["f1"]
+        #expect(model.citationScopeSectionIDs(.selection) == ["s1", "s2"])
+
+        model.selectedBinderNodes = ["s1", "s3"]
+        #expect(model.citationScopeSectionIDs(.selection) == ["s1", "s3"])
+    }
+
+    @Test func candidateFilteringRespectsScopeAndSearch() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [
+            OutlineNode(id: "s1", title: "第一节", kind: .section),
+            OutlineNode(id: "s2", title: "第二节", kind: .section),
+        ]
+        model.currentSessionIDs = ["s1"]
+        model.selectedNodeID = "s1"
+        model.notes = [Note(id: "n1", title: "深度工作", body: "x")]
+        _ = model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: "s1")
+        _ = model.ensureAtom(noteID: "n1", excerpt: "番茄工作法。", sectionID: "s2")
+
+        #expect(model.filteredCandidateAtoms(scope: .currentSection, query: "").map(\.excerpt) == ["注意力是稀缺资源。"])
+        #expect(model.filteredCandidateAtoms(scope: .project, query: "").count == 2)
+        #expect(model.filteredCandidateAtoms(scope: .project, query: "番茄").map(\.excerpt) == ["番茄工作法。"])
+    }
+
+    @Test func rulesAddToggleDelete() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        #expect(model.addCitationRule("   ") == false)
+        #expect(model.addCitationRule("只引已出版资料"))
+        #expect(model.citations.rules.count == 1)
+        let id = model.citations.rules[0].id
+        model.toggleCitationRule(id: id)
+        #expect(model.citations.rules[0].isEnabled == false)
+        model.deleteCitationRule(id: id)
+        #expect(model.citations.rules.isEmpty)
+    }
+}

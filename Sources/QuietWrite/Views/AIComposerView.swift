@@ -749,6 +749,7 @@ struct AIComposerView: View {
             },
         ]
         return defs.filter { def in
+            if def.token == L("/引用"), !model.settings.enableCitation { return false }
             if needle == "/" || needle.isEmpty { return true }
             let bare = String(needle.dropFirst())
             return def.token.hasPrefix(needle) || def.title.lowercased().contains(bare)

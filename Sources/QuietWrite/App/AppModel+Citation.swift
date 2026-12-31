@@ -140,6 +140,10 @@ extension AppModel {
 
     /// 右键「添加出处…」或斜杠 `/引用`：打开统一选择器。
     func openCitationPicker() {
+        guard settings.enableCitation else {
+            setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
+            return
+        }
         guard workspace == .writing, hasActiveSession, editor.textView != nil else {
             setStatus(L("请先打开一节正文，再添加出处。"))
             return

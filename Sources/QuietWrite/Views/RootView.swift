@@ -1306,11 +1306,15 @@ struct CenterPane: View {
     var body: some View {
         ZStack {
             model.isFocusMode ? model.theme.deskBackground : model.theme.editorBackground
-            switch model.workspace {
-            case .outline:
-                OutlineTableView()
-            case .writing, .note:
-                WritingPane()
+            if let category = model.citationPanelCategory {
+                CitationPanelView(category: category)
+            } else {
+                switch model.workspace {
+                case .outline:
+                    OutlineTableView()
+                case .writing, .note:
+                    WritingPane()
+                }
             }
         }
     }

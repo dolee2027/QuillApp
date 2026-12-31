@@ -283,6 +283,7 @@ struct SettingsView: View {
                     ))
                     toggleRow(L("底部调节条"), subtitle: L("显示缩放刻度与焦点、打字机模式。"), isOn: settingBinding(\.showStatusBar))
                     toggleRow(L("检索资料"), subtitle: L("在你主动请求 AI（AI 栏提问、核出处、找积累）时才从资料中查找可引用的材料；不会在写作时自动打断。关闭后 AI 只依据正文与作者附上的上下文。"), isOn: settingBinding(\.enableRetrieval))
+                    toggleRow(L("启用引用"), subtitle: L("在正文里添加出处并自动编号；引用仓随工程保存。关闭后隐藏侧栏「引用」页签、停用新增引用入口（右键、/引用、相关查询里的引用），已有编号仍显示、点击仍可核对来源，数据不删除。左侧栏底部的开关与这里同步。"), isOn: settingBinding(\.enableCitation))
                     toggleRow(L("附带本小节全文"), subtitle: L("AI 请求时附上当前小节全文（更准，但消耗更多 token）。"), isOn: settingBinding(\.includeSectionInContext))
                 }
                 .padding(.top, 2)

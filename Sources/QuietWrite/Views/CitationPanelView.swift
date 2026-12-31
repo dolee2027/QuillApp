@@ -1,0 +1,803 @@
+// Copyright 2026 Quill contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import SwiftUI
+import AppKit
+import QuietWriteCore
+
+// MARK: - Sidebar page
+
+/// 侧栏「引用」页：只有四个文件夹与计数，不展开长列表；点击后在主区域管理。
+struct CitationSidebarView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                if model.currentProject == nil {
+                    Text(L("打开一个写作项目后，这里会列出候选、已选用、待解决与规则。"))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(model.theme.secondaryText)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(spacing: 4) {
+                        ForEach(CitationCategory.allCases) { category in
+                            folderRow(category)
+                        }
+                    }
+                    Text(L("候选留在这里；引用到正文后才编号。点开任一文件夹，在主区域筛选、搜索与管理。"))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText.opacity(0.85))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(L("引用"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(model.theme.text)
+            Spacer(minLength: 4)
+            Text(model.currentProject?.name ?? "")
+                .font(.system(size: 10.5))
+                .foregroundColor(model.theme.secondaryText)
+                .lineLimit(1)
+        }
+    }
+
+    private func folderRow(_ category: CitationCategory) -> some View {
+        let counts = model.citationFolderCounts
+        let selected = model.citationPanelCategory == category
+        return Button {
+            model.openCitationPanel(category)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: category.symbol)
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundColor(selected ? model.theme.accent : model.theme.secondaryText)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(category.title)
+                        .font(.system(size: 12.5, weight: selected ? .medium : .regular))
+                        .foregroundColor(model.theme.text)
+                    Text(category.blurb)
+                        .font(.system(size: 10))
+                        .foregroundColor(model.theme.secondaryText.opacity(0.85))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                let count = counts.count(for: category)
+                Text("\(count)")
+                    .font(.system(size: 10.5, weight: count > 0 ? .medium : .regular, design: .rounded))
+                    .foregroundColor(count > 0 ? model.theme.text : model.theme.secondaryText.opacity(0.6))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(count > 0 ? model.theme.fieldBackground.opacity(0.9) : Color.clear))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundColor(model.theme.secondaryText.opacity(0.6))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(selected ? model.theme.editorBackground : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(selected ? model.theme.hairline : Color.clear, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Sidebar bottom toggle
+
+/// 左侧栏最下方的「引用」开关：控制显示/隐藏引用栏（侧栏「引用」页签与面板），与设置里的开关同源。
+struct CitationSidebarToggleBar: View {
+    @EnvironmentObject var model: AppModel
+    @State private var hovering = false
+
+    private var isOn: Bool { model.settings.enableCitation }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HLine()
+            HStack(spacing: 6) {
+                Image(systemName: "quote.bubble")
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundColor(isOn ? model.theme.accent : model.theme.secondaryText)
+                Text(L("引用"))
+                    .font(.system(size: 11.5, weight: isOn ? .medium : .regular))
+                    .foregroundColor(isOn ? model.theme.text : model.theme.secondaryText)
+                Spacer(minLength: 6)
+                Button {
+                    model.toggleCitationSidebar()
+                } label: {
+                    ZStack(alignment: isOn ? .trailing : .leading) {
+                        Capsule()
+                            .fill(isOn ? model.theme.accent : model.theme.fieldBackground)
+                            .overlay(Capsule().stroke(isOn ? Color.clear : model.theme.hairline, lineWidth: 0.8))
+                            .frame(width: 28, height: 15)
+                        Circle()
+                            .fill(isOn ? Color.white : model.theme.secondaryText.opacity(0.75))
+                            .frame(width: 11, height: 11)
+                            .padding(2)
+                    }
+                    .frame(width: 34, height: 22)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isOn ? L("隐藏引用栏（已有编号仍显示，可点击核对）") : L("显示引用栏"))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(model.theme.sidebarBackground)
+            .onHover { hovering = $0 }
+        }
+    }
+}
+
+// MARK: - Main-area management panel
+
+/// 主区域引用管理面板：按类别、范围、关键词筛选的虚拟化列表。
+struct CitationPanelView: View {
+    @EnvironmentObject var model: AppModel
+    let category: CitationCategory
+
+    @State private var scope: CitationScope = .currentSection
+    @State private var searchText = ""
+    @State private var newRuleText = ""
+    @State private var newConventionText = ""
+    @State private var newConventionInSection = false
+    @State private var didPickInitialScope = false
+
+    private var counts: CitationFolderCounts { model.citationFolderCounts }
+    private var needle: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            topBar
+            HLine()
+            categoryTabs
+                .padding(.horizontal, 26)
+                .padding(.top, 14)
+            if category == .rules {
+                rulesContent
+            } else {
+                filterBar
+                    .padding(.horizontal, 26)
+                    .padding(.top, 12)
+                listContent
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(model.theme.editorBackground)
+        .onAppear {
+            guard !didPickInitialScope else { return }
+            didPickInitialScope = true
+            let hasCurrent = !(model.citationScopeSectionIDs(.currentSection) ?? []).isEmpty
+            scope = hasCurrent ? .currentSection : .project
+        }
+    }
+
+    // MARK: Top bar
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                model.closeCitationPanel()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(L("返回正文"))
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundColor(model.theme.accent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(model.theme.accent.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
+            .help(L("回到原来的正文或资料"))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(LF("引用 · %@", category.title))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(model.theme.text)
+                Text(category.blurb)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(model.theme.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 10)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 12)
+        .background(model.theme.sidebarBackground.opacity(0.55))
+    }
+
+    private var categoryTabs: some View {
+        HStack(spacing: 6) {
+            ForEach(CitationCategory.allCases) { item in
+                let selected = item == category
+                Button {
+                    model.selectCitationPanelCategory(item)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(item.title)
+                            .font(.system(size: 11.5, weight: selected ? .medium : .regular))
+                        Text("\(counts.count(for: item))")
+                            .font(.system(size: 10, design: .rounded))
+                            .foregroundColor(model.theme.secondaryText)
+                    }
+                    .foregroundColor(selected ? model.theme.text : model.theme.secondaryText)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(selected ? model.theme.fieldBackground.opacity(0.9) : Color.clear))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: Filters
+
+    private var availableScopes: [CitationScopeChoice] {
+        model.citationScopeChoices
+    }
+
+    private var activeScope: CitationScope {
+        let choices = availableScopes
+        if choices.contains(where: { $0.scope == scope }) { return scope }
+        return choices.first?.scope ?? .project
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 2) {
+                ForEach(availableScopes) { choice in
+                    let selected = choice.scope == activeScope
+                    Button {
+                        scope = choice.scope
+                    } label: {
+                        Text(choice.title)
+                            .font(.system(size: 11, weight: selected ? .medium : .regular))
+                            .foregroundColor(selected ? model.theme.text : model.theme.secondaryText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(selected ? model.theme.editorBackground : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.65)))
+
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(model.theme.secondaryText)
+                TextField(L("搜索片段、来源或小节…"), text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(model.theme.text)
+                if !searchText.isEmpty {
+                    Button { searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(model.theme.secondaryText.opacity(0.7))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: 280)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(model.theme.hairline.opacity(0.7), lineWidth: 1))
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: Lists
+
+    @ViewBuilder
+    private var listContent: some View {
+        let scopeIDs = model.citationScopeSectionIDs(activeScope)
+        if let scopeIDs, scopeIDs.isEmpty {
+            panelEmptyState(title: L("当前范围还没有正文"),
+                            subtitle: L("切到「全项目」，或先在正文里写下一节。"))
+        } else {
+            switch category {
+            case .candidates:
+                let atoms = model.filteredCandidateAtoms(scope: activeScope, query: needle)
+                if atoms.isEmpty {
+                    panelEmptyState(title: needle.isEmpty ? L("这个范围里还没有候选") : L("没有匹配的候选"),
+                                    subtitle: needle.isEmpty ? L("在正文里选中句子做「相关查询」，把有用的句子「留作候选」，它们会出现在这里。") : L("换个关键词或范围试试。"))
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(atoms) { atom in
+                                CandidateRow(atom: atom)
+                            }
+                        }
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 14)
+                    }
+                }
+            case .used:
+                let items = model.filteredUsedCitations(scope: activeScope, query: needle)
+                if items.isEmpty {
+                    panelEmptyState(title: needle.isEmpty ? L("这个范围里还没有引用") : L("没有匹配的引用"),
+                                    subtitle: needle.isEmpty ? L("选中正文里的句子或数字，右键「添加出处…」或输入 /引用，编号 [1] 就会落在句末。") : L("换个关键词或范围试试。"))
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(items) { item in
+                                UsedCitationRow(item: item)
+                            }
+                        }
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 14)
+                    }
+                }
+            case .pending:
+                let items = model.filteredPendingItems(scope: activeScope, query: needle)
+                if items.isEmpty {
+                    panelEmptyState(title: L("没有待解决的引用"),
+                                    subtitle: L("待补出处、来源已改动或缺失的引用会出现在这里。"))
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(items) { item in
+                                PendingCitationRow(item: item)
+                            }
+                        }
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 14)
+                    }
+                }
+            case .rules:
+                EmptyView()
+            }
+        }
+    }
+
+    private func panelEmptyState(title: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.custom("STSongti-SC-Bold", size: 15))
+                .foregroundColor(model.theme.text)
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundColor(model.theme.secondaryText)
+                .lineSpacing(2.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
+        .frame(maxWidth: 520, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(model.theme.fieldBackground.opacity(0.35)))
+        .padding(.horizontal, 26)
+        .padding(.top, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: Rules
+
+    private var rulesContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                rulesSection
+                conventionsSection
+            }
+            .padding(.horizontal, 26)
+            .padding(.vertical, 16)
+            .frame(maxWidth: 720, alignment: .leading)
+        }
+    }
+
+    private var rulesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("引用规则"))
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(model.theme.text)
+            Text(L("写给自己的长期约束，生成参考文献或核对出处时会参考。"))
+                .font(.system(size: 11))
+                .foregroundColor(model.theme.secondaryText)
+            if model.citations.rules.isEmpty {
+                Text(L("还没有引用规则。"))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(model.theme.secondaryText.opacity(0.8))
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(model.citations.rules) { rule in
+                    HStack(alignment: .top, spacing: 8) {
+                        Toggle("", isOn: Binding(get: { rule.isEnabled }, set: { _ in model.toggleCitationRule(id: rule.id) }))
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .tint(model.theme.accent)
+                        Text(rule.text)
+                            .font(.system(size: 12))
+                            .foregroundColor(rule.isEnabled ? model.theme.text : model.theme.secondaryText)
+                            .strikethrough(!rule.isEnabled, color: model.theme.secondaryText.opacity(0.6))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button { model.deleteCitationRule(id: rule.id) } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(model.theme.secondaryText)
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("删除规则"))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.4)))
+                }
+            }
+            HStack(spacing: 8) {
+                TextField(L("新增一条引用规则…"), text: $newRuleText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundColor(model.theme.text)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.55)))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
+                    .onSubmit { addRule() }
+                Button(L("添加")) { addRule() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(newRuleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? model.theme.secondaryText.opacity(0.5) : model.theme.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.accent.opacity(0.10)))
+                    .disabled(newRuleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    private func addRule() {
+        guard model.addCitationRule(newRuleText) else { return }
+        newRuleText = ""
+    }
+
+    private var conventionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("写作约定"))
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(model.theme.text)
+            Text(L("作者明确要求的写法，只对启用的约定生效，并随请求交给 AI 优先遵守。"))
+                .font(.system(size: 11))
+                .foregroundColor(model.theme.secondaryText)
+            if model.support.conventions.isEmpty {
+                Text(L("还没有写作约定。"))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(model.theme.secondaryText.opacity(0.8))
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(model.support.conventions) { convention in
+                    HStack(alignment: .top, spacing: 8) {
+                        Toggle("", isOn: Binding(get: { convention.isEnabled }, set: { value in
+                            model.updateConvention(id: convention.id, isEnabled: value)
+                        }))
+                        .labelsHidden()
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .tint(model.theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(convention.text)
+                                .font(.system(size: 12))
+                                .foregroundColor(convention.isEnabled ? model.theme.text : model.theme.secondaryText)
+                                .strikethrough(!convention.isEnabled, color: model.theme.secondaryText.opacity(0.6))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(conventionScopeLabel(convention.scope))
+                                .font(.system(size: 10))
+                                .foregroundColor(model.theme.secondaryText.opacity(0.85))
+                        }
+                        Spacer(minLength: 8)
+                        Button {
+                            model.deleteConvention(id: convention.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(model.theme.secondaryText)
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.plain)
+                        .help(L("删除约定"))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.4)))
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    TextField(L("新增一条写作约定…"), text: $newConventionText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundColor(model.theme.text)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.55)))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
+                        .onSubmit { addConvention() }
+                    Button(L("添加")) { addConvention() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(newConventionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? model.theme.secondaryText.opacity(0.5) : model.theme.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.accent.opacity(0.10)))
+                        .disabled(newConventionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Toggle(L("只用于当前小节"), isOn: $newConventionInSection)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                    .disabled(model.currentWritingSectionID == nil)
+            }
+        }
+    }
+
+    private func conventionScopeLabel(_ scope: ConventionScope) -> String {
+        switch scope {
+        case .work: return L("全书")
+        case .section(let nodeID): return LF("仅「%@」", model.supportSectionTitle(for: nodeID))
+        }
+    }
+
+    private func addConvention() {
+        let scope: ConventionScope
+        if newConventionInSection, let sid = model.currentWritingSectionID {
+            scope = .section(nodeID: sid)
+        } else {
+            scope = .work
+        }
+        guard model.addConvention(text: newConventionText, scope: scope) else { return }
+        newConventionText = ""
+    }
+}
+
+// MARK: - Rows
+
+private struct CandidateRow: View {
+    @EnvironmentObject var model: AppModel
+    let atom: CitationAtom
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(model.citationTitle(for: atom.noteID))
+                        .font(.custom("STSongti-SC-Bold", size: 12.5))
+                        .foregroundColor(model.theme.text)
+                        .lineLimit(1)
+                    if let sid = atom.sectionID, !sid.isEmpty {
+                        Text(model.supportSectionTitle(for: sid))
+                            .font(.system(size: 10))
+                            .foregroundColor(model.theme.secondaryText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(model.theme.fieldBackground.opacity(0.8)))
+                            .lineLimit(1)
+                    }
+                }
+                Text(atom.excerpt)
+                    .font(.custom("STSongti-SC-Regular", size: 12.5))
+                    .foregroundColor(model.theme.text.opacity(0.92))
+                    .lineSpacing(2.5)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 4) {
+                Button {
+                    model.useCandidateAtom(atom)
+                } label: {
+                    Text(L("用于正文"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(model.theme.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(model.theme.accent.opacity(0.11)))
+                }
+                .buttonStyle(.plain)
+                .help(L("回到正文，把编号落在此刻的选区末尾或光标处"))
+                Button {
+                    model.removeCandidateAtom(atom)
+                } label: {
+                    Text(L("移除"))
+                        .font(.system(size: 11))
+                        .foregroundColor(model.theme.secondaryText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4.5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? model.theme.fieldBackground.opacity(0.6) : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .help(L("从候选里移除"))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(model.theme.fieldBackground.opacity(0.32)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct UsedCitationRow: View {
+    @EnvironmentObject var model: AppModel
+    let item: SupportUsedCitation
+
+    private var statusHint: String? {
+        switch item.status {
+        case .changed: return L("来源已改动，仍保留采用时的摘录")
+        case .missingNote: return L("来源已缺失，仍保留采用时的摘录")
+        case .legacy: return L("旧式整条资料引用")
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(model.citationDisplayLabel(for: item))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundColor(model.theme.accent)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(model.theme.accent.opacity(0.12)))
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(model.supportNoteTitle(for: item.citation.noteID))
+                        .font(.custom("STSongti-SC-Bold", size: 12.5))
+                        .foregroundColor(model.theme.text)
+                        .lineLimit(1)
+                    Text(item.sectionTitle)
+                        .font(.system(size: 10))
+                        .foregroundColor(model.theme.secondaryText)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(model.theme.fieldBackground.opacity(0.8)))
+                        .lineLimit(1)
+                }
+                if !item.excerpt.isEmpty {
+                    Text(item.excerpt)
+                        .font(.custom("STSongti-SC-Regular", size: 12.5))
+                        .foregroundColor(model.theme.text.opacity(0.9))
+                        .lineSpacing(2.5)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let hint = statusHint {
+                    Text(hint)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.aiWarning)
+                }
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 3) {
+                AITextActionButton(title: L("定位到正文")) {
+                    model.locateUsedCitation(item)
+                }
+                AITextActionButton(title: L("看原文"), disabled: item.citation.noteID.isEmpty) {
+                    model.openUsedCitationSource(item)
+                }
+            }
+            .padding(.top, 1)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(model.theme.fieldBackground.opacity(0.32)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
+    }
+}
+
+private struct PendingCitationRow: View {
+    @EnvironmentObject var model: AppModel
+    let item: SupportPendingItem
+
+    private var reasonTitle: String {
+        switch item.reason {
+        case .pending: return L("待补出处")
+        case .changed: return L("来源已改动")
+        case .missingNote: return L("来源缺失")
+        }
+    }
+
+    private var reasonColor: Color {
+        switch item.reason {
+        case .pending: return model.theme.aiWarning
+        case .changed: return model.theme.aiWarning
+        case .missingNote: return model.theme.recording
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: item.reason == .pending ? "questionmark.circle" : "exclamationmark.triangle")
+                .font(.system(size: 12))
+                .foregroundColor(reasonColor)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(reasonTitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(reasonColor)
+                    Text(item.sectionTitle)
+                        .font(.system(size: 10))
+                        .foregroundColor(model.theme.secondaryText)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(model.theme.fieldBackground.opacity(0.8)))
+                        .lineLimit(1)
+                    if !item.citation.noteID.isEmpty {
+                        Text(model.supportNoteTitle(for: item.citation.noteID))
+                            .font(.system(size: 10.5))
+                            .foregroundColor(model.theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                Text(item.excerpt.isEmpty ? item.label : item.excerpt)
+                    .font(.custom("STSongti-SC-Regular", size: 12.5))
+                    .foregroundColor(model.theme.text.opacity(0.92))
+                    .lineSpacing(2.5)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 3) {
+                if item.reason == .pending {
+                    AITextActionButton(title: L("补上出处")) {
+                        model.resolvePendingItem(item)
+                    }
+                }
+                AITextActionButton(title: L("定位到正文")) {
+                    model.locatePendingCitation(item)
+                }
+                if !item.citation.noteID.isEmpty {
+                    AITextActionButton(title: L("看原文")) {
+                        model.openCitation(item.citation)
+                    }
+                }
+            }
+            .padding(.top, 1)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(model.theme.fieldBackground.opacity(0.32)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
+    }
+}
