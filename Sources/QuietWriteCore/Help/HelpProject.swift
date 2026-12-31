@@ -20,7 +20,7 @@ public enum HelpProject {
     public static let workID = "work_help"
     public static let projectID = "proj_help"
     public static let researchProjectID = "res_help"
-    public static let contentVersion = 7
+    public static let contentVersion = 8
 
     static let noteDeepWork = "note_help_deepwork"
     static let noteAmusing = "note_help_amusing"
@@ -339,12 +339,12 @@ public enum HelpProject {
 
         let welcome: [Paragraph] = [
             p("help_welcome_01", .h1, L("欢迎使用 Quill")),
-            p("help_welcome_02", .body, L("这就是一份真实可编辑的帮助工程：它存于你的文库中，是一个完整的 .qwproj 工程包，内含「帮助文件」写作项目与「帮助资料」资料库。你可以像改自己的稿子一样编辑它；从「帮助 → 打开帮助工程」进入，旧版本会被直接更新为最新示例。")),
+            p("help_welcome_02", .body, L("这是 Quill 的使用手册，也是一个真实可编辑的工程：它存于你的文库中，是一个完整的 .qwproj 工程包，内含「帮助文件」写作项目与「帮助资料」资料库。手册按功能分成六节，读完就能上手；从「帮助 → 打开帮助工程」可随时重新进入，旧版本会自动更新为最新手册。")),
             p("help_welcome_03", .quote, L("一页纸，一支笔，和手边刚好出现的材料。")),
-            p("help_welcome_04", .body, L("这份帮助同时是一份调试样例：六个小节的引用都连着真实的资料笔记；侧栏「引用」页里能看到候选、已选用、待解决与规则；「生成参考文献」能直接跑出结果。")),
-            p("help_welcome_05", .bullet, L("「界面与工作区」：侧栏四个页签、底部引用开关与写作区。")),
-            p("help_welcome_06", .bullet, L("「资料、相关查询与留作候选」：把书里的句子递到手边。")),
-            p("help_welcome_07", .bullet, L("「添加出处、编号与跳转」：先写后连，编号自动重排。")),
+            p("help_welcome_04", .body, L("手册同时是一份可直接测试的示例工程：文中的编号引用都连着「帮助资料」里的真实笔记，侧栏「引用」页里能看到候选、已选用、待解决与规则，「生成参考文献」也能直接跑出结果。文中出现的引用片段会先用「」把原句写出来，再紧跟编号，方便你边读说明边点编号核对。")),
+            p("help_welcome_05", .bullet, L("「界面与工作区」：侧栏四个页签、引用开关、写作区与专注模式。")),
+            p("help_welcome_06", .bullet, L("「资料、相关查询与留作候选」：建立资料库、查找句子、留作候选与引用所选文字。")),
+            p("help_welcome_07", .bullet, L("「添加出处、编号与跳转」：先写后连、引用原句、自动编号与点击核对。")),
             p("help_welcome_08", .bullet, L("「待补、核对与参考文献」：缺项不编造，来源作品核对后再采用。")),
             p("help_welcome_09", .bullet, L("「联网检索与导出打印」：需要时自动联网，导出保持同一套编号。")),
         ]
@@ -353,31 +353,31 @@ public enum HelpProject {
             p("help_workspace_01", .h1, L("界面与工作区")),
             p("help_workspace_02", .body, L("左侧栏有四个页签：「项目」显示卷 / 章 / 小节的 Binder，「大纲」实时提取当前正文标题，「资料」管理读书笔记与收录，「引用」只列四个文件夹——候选、已选用、待解决、规则。每页底部都有工具条，最下方还有一枚「引用」小开关，可随时显示或隐藏引用栏。")),
             p("help_workspace_03", .body, L("侧栏、中间写作区与右侧 AI 栏之间的竖线都可以拖动改变宽度，双击恢复默认。专注模式（⌥⌘F）收起这些面板，只留一张居中的纸。")),
-            citedQuote("help_workspace_04", L("写作最奢侈的材料不是灵感，而是一段不被切断的时间；正如读书笔记里所说："), Quote.deep2, cDeep2, L("。所以别让刷新消息偷走刚接上的思路。")),
-            citedQuote("help_workspace_05", L("资料读到哪里有感觉，不必当场决定用不用，笔记里的做法很简单："), Quote.attn2, cAttn2, L("。等真正写到那一段再回来看。")),
+            citedQuote("help_workspace_04", L("写作区是主要场所：可以单节写作，也可以多选卷/章连续编辑或打开分屏。下面用一句示例资料演示引用在正文里的样子——它引自《深度工作》笔记："), Quote.deep2, cDeep2, L("。点一下这个编号，就会跳到资料原文里的这句并高亮它。")),
+            citedQuote("help_workspace_05", L("读到有用的句子，不必当场决定写进哪一段，可以先留作候选。比如示例资料里的这句："), Quote.attn2, cAttn2, L("。留作候选后它会出现在侧栏「引用 → 候选」，不会自动占用正文编号。")),
             p("help_workspace_06", .quote, L("提示：鼠标离开屏幕顶部时，菜单栏与第一排导航栏会自动收起，移回顶沿即恢复。")),
         ]
 
         let research: [Paragraph] = [
             p("help_research_01", .h1, L("资料、相关查询与留作候选")),
             p("help_research_02", .body, L("资料区按资料项目组织，每条资料分读书笔记、日常笔记与收录三类，与正文共用同一套富文本编辑。上方的几条读书笔记就是示例：它们都围绕「注意力与写作」，每一段都可能被相关查询命中。资料笔记里也可以像项目正文一样添加出处、互相引用：「注意力与写作（读书笔记）」和「关于这份帮助」就通过编号引用了《深度工作》《娱乐至死》《金字塔原理》的句子，点编号即可跳转核对。")),
-            citedQuote("help_research_03", L("想找某句话出自哪里、上下文怎么说，可以选中正文里的一段话，右键或拖选浮签选「相关查询」，或在 AI 输入区输入 /相关查询。笔记里这样解释它："), Quote.attn1, cAttn1, L("。")),
+            citedQuote("help_research_03", L("想找某句话出自哪里、上下文怎么说，可以选中正文或资料里的一段话，右键或拖选浮签选「相关查询」，或在 AI 输入区输入 /相关查询。示例资料里对它的说明是："), Quote.attn1, cAttn1, L("。")),
             p("help_research_04", .body, L("结果出现在 AI 栏：每条给出命中句和前后各一句、0–100 的相关性分数（点分数展开语义、关键词、邻近、使用信号四项因子）。「看原文」会临时打开资料并高亮命中句，按「返回正文」回到原来的小节、选区与滚动位置。")),
-            citedQuote("help_research_05", L("网络上的好句子也不必当场抄进正文，资料笔记里记着这个原则："), Quote.web1, cWeb1, L("。它和普通资料一样能被检索、引用，并在参考文献里按网络资料排版。")),
+            citedQuote("help_research_05", L("从网上保存下来的内容也会放进资料区。示例资料里记着这条原则："), Quote.web1, cWeb1, L("。存为资料后，它和普通资料一样能被检索、引用，并在参考文献里按网络资料排版。")),
             p("help_research_06", .body, L("把相关查询里有用的句子点「留作候选」，它会出现在侧栏「引用 → 候选」里，还不占用正文编号；后面还有两条现成的候选可以试。")),
             p("help_research_07", .body, L("如果在资料里直接看到想引用的句子，只需选中那一部分，右键「引用所选到正文」或点拖选浮签上的「引用到正文」：会回到离开正文前的位置，把所选原句和它对应的编号一起插进正文——引文在前、编号在后；点击编号即可跳回资料里的这句话。")),
         ]
 
         let cite: [Paragraph] = [
             p("help_cite_01", .h1, L("添加出处、编号与跳转")),
-            p("help_cite_02", .body, L("主流程是「先写后连」：先把句子写顺，再选中要标出处的那句话（或那个数字），右键「添加出处…」或输入 /引用。选择器先给相关查询匹配，其次候选、再次最近使用；选定后编号 [1] 落在所选文字末尾，并建立与资料原文的双向连接。")),
-            citedQuote("help_cite_03", L("纽波特给深度工作下的定义是："), Quote.deep1, cDeep1, L("。把它写进正文后，选中它并添加出处，句末就会出现一个可以点击的编号；点这个编号就能跳到资料原文里的这句话。")),
-            citedQuote("help_cite_04", L("波兹曼也提醒过："), Quote.post1, cPost1, L("。编号按正文阅读顺序自动排，不需要手动改序号。")),
-            citedQuote("help_cite_05", L("明托把结构化的表达概括成八个字："), Quote.minto1, cMinto1, L("。先有结构，每一条才有它的位置。")),
+            p("help_cite_02", .body, L("主流程是「先写后连」：先把自己的话写顺，再选中要标出处的那句话（或那个数字），右键「添加出处…」或输入 /引用。选择器先给相关查询匹配，其次候选、再次最近使用；选定后编号 [1] 落在所选文字末尾，并建立与资料原文的双向连接。如果引用的原句还没写进正文，可以先把原句写进正文再选中它添加出处，或者直接在资料里选中后「引用所选到正文」。")),
+            citedQuote("help_cite_03", L("如果原句已经在正文里，选中它再添加出处即可。比如把《深度工作》笔记里的这句写进正文："), Quote.deep1, cDeep1, L("。选中它并添加出处后，句末就会出现这个可点击的编号；点编号就能跳到资料原文里的这句话。")),
+            citedQuote("help_cite_04", L("编号按正文阅读顺序自动排，不需要手动改序号。再看一条来自《娱乐至死》笔记的示例："), Quote.post1, cPost1, L("。无论它插在正文第几段，[n] 都会按出现顺序自动更新。")),
+            citedQuote("help_cite_05", L("资料里看到想引用的片段，也可以直接引用：在资料里选中它，右键「引用所选到正文」或点拖选浮签「引用到正文」，会回到正文并插入原句和编号。例如《金字塔原理》笔记里的这句："), Quote.minto1, cMinto1, L("。")),
             Paragraph(id: "help_cite_06", style: .body, runs: [
-                TextRun(text: L("关于引用本身，笔记里有一句提醒：「") + Quote.attn3 + L("」")),
+                TextRun(text: L("引用多了也不必手改序号，示例资料里的提醒是：「") + Quote.attn3 + L("」")),
                 TextRun(text: cAttn3.label, attrs: InlineAttrs(citation: cAttn3)),
-                TextRun(text: L("。写之前先把结构搭好，也只需记住：「") + Quote.minto1 + L("」")),
+                TextRun(text: L("；写正文前先把结构搭好，也只需记住：「") + Quote.minto1 + L("」")),
                 TextRun(text: cMinto1.label, attrs: InlineAttrs(citation: cMinto1)),
                 TextRun(text: L("。")),
             ]),
@@ -388,10 +388,10 @@ public enum HelpProject {
         let pending: [Paragraph] = [
             p("help_pending_01", .h1, L("待补、核对与参考文献")),
             p("help_pending_02", .body, L("侧栏「引用 → 待解决」会集中列出待补出处，以及来源资料被改动、找不到原摘录或来源缺失的引用。下面这条笔记讲的是写作中遇到缺出处时该怎么处理：")),
-            citedQuote("help_pending_03", L("写作时遇到一时查不到出处的句子，不必停下来——笔记里的建议是："), Quote.attn4, cAttn4, L("。")),
-            citedQuote("help_pending_05", L("下面这条来自《深度工作》笔记的摘录可以直接核对原文："), Quote.deep4, cDeep4, L("。在「已选用」里既能定位到它，也能点编号看原文。")),
-            citedQuote("help_pending_06", L("另外，尼尔·波兹曼对娱乐化话语的判断也值得对照："), Quote.post2, cPost2, L("。不同观点可以并排放在正文里。")),
-            citedQuote("help_pending_07", L("这本书还反复强调一个公式："), Quote.deep3, cDeep3, L("。它背后需要的其实是受保护的时间。")),
+            citedQuote("help_pending_03", L("写作时遇到一时查不到出处的句子，不必停下来——示例资料里的建议是："), Quote.attn4, cAttn4, L("。本节末尾就放了一个这样的待补占位。")),
+            citedQuote("help_pending_05", L("已选用的引用都能核对原文。下面这条来自《深度工作》笔记的示例可以直接对照："), Quote.deep4, cDeep4, L("。在「已选用」里既能定位到它，也能点编号看原文。")),
+            citedQuote("help_pending_06", L("并排对照不同观点时，引用会很有用。例如《娱乐至死》笔记里说："), Quote.post2, cPost2, L("。不同观点可以各自带编号，并排放在正文里。")),
+            citedQuote("help_pending_07", L("写作与专注的关系，示例资料里还有一个公式："), Quote.deep3, cDeep3, L("。它背后需要的其实是受保护的时间。")),
             Paragraph(id: "help_pending_08", style: .body, runs: [
                 TextRun(text: L("如果某句话一时找不到出处，可以先留下占位：")),
                 TextRun(text: pendingRef.label, attrs: InlineAttrs(citation: pendingRef)),
@@ -405,11 +405,11 @@ public enum HelpProject {
         let web: [Paragraph] = [
             p("help_web_01", .h1, L("联网检索与导出打印")),
             p("help_web_02", .body, L("AI 输入区左下角有一个「联网」开关（默认关闭）。打开后，AI 只在问题需要外部信息时自动检索网络：带链接、问最新的事实、核对来源、查一个你不确定的数字，都会先联网再回答；而「把这段改得更简洁」「润色」「续写」这类写作动作不会触发联网。拿不准时，它会先问一下模型自己，再决定搜不搜。")),
-            citedQuote("help_web_03", L("联网得到的结果会作为「网络来源」附在回答下方，可以点开原文，也可以一键存为网络资料。进入参考文献时，笔记里记着这条规则："), Quote.web2, cWeb2, L("。")),
+            citedQuote("help_web_03", L("联网得到的结果会作为「网络来源」附在回答下方，可以点开原文，也可以一键存为网络资料。进入参考文献时，示例资料里记着这条规则："), Quote.web2, cWeb2, L("。")),
             p("help_web_04", .body, L("联网检索由 Exa 与 Tavily 两家专业搜索服务提供：设置 →「联网检索」里填一次 Key（只保存在本机 ~/.quill/secrets.env，不进钥匙串、不进 App 包），默认优先 Exa，失败时自动切换 Tavily；「核出处」时会两家并行交叉核对。回答里用 [W1]、[W2] 标出网络来源，没有提供的编号不会出现。")),
-            citedQuote("help_web_05", L("无论引用来自本机资料还是网络，最后都要回到写作本身，正如笔记里提醒的："), Quote.minto2, cMinto2, L("。")),
-            citedQuote("help_web_06", L("同一段原文再次引用时，笔记里的说明是："), Quote.attn5, cAttn5, L("。这条可以和前面第 4 节的同一编号对照着看。")),
-            citedQuote("help_web_07", L("再回到《深度工作》的那句定义——同一段原文再次出现时编号不变（与第 4 节同号）："), Quote.deep1, cDeep1Again, L("。同一段话不用编两个号。")),
+            citedQuote("help_web_05", L("引用来自本机资料还是网络，最后都要回到写作本身。示例资料里的提醒是："), Quote.minto2, cMinto2, L("。")),
+            citedQuote("help_web_06", L("同一段原文再次引用时，编号会自动沿用。示例资料里的说明是："), Quote.attn5, cAttn5, L("。")),
+            citedQuote("help_web_07", L("再回到《深度工作》的那句定义——同一段原文再次出现时编号不变，与第 4 节同号："), Quote.deep1, cDeep1Again, L("。同一段话不用编两个号。")),
             p("help_web_08", .body, L("导出与打印（写作菜单 → 导出… / 打印…）会使用同一套编号投影：Markdown、纯文本、Word、PDF 与正文里看到的 [n] 一致；参考文献可以作为普通小节一起导出。")),
             p("help_web_09", .body, L("帮助工程里的资料、引用与来源作品都可以随意修改；同一版本下重新打开会保留你的改动。应用升级带来新版帮助内容时，打开帮助工程会整体更新为最新示例；想长期保留自己的笔记，请另存到别的项目。")),
             p("help_web_10", .quote, L("这份帮助只是开始：工程会逐渐完善，欢迎直接在这里写下你的使用笔记。")),
