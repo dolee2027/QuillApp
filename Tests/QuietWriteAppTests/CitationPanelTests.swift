@@ -157,6 +157,75 @@ struct CitationPanelTests {
         #expect(model.filteredCandidateAtoms(scope: .project, query: "番茄").map(\.excerpt) == ["番茄工作法。"])
     }
 
+    @Test func folderCountsFollowSelectedSectionChapterAndProject() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [
+            OutlineNode(id: "f1", title: "第一章", kind: .folder, children: [
+                OutlineNode(id: "s1", title: "第一节", kind: .section),
+                OutlineNode(id: "s2", title: "第二节", kind: .section),
+            ]),
+            OutlineNode(id: "s3", title: "第二章 独节", kind: .section),
+        ]
+        model.notes = [Note(id: "n1", title: "深度工作", body: "甲。乙。丙。丁。候选一。候选二。")]
+        let a1 = try #require(model.ensureAtom(noteID: "n1", excerpt: "甲。", sectionID: "s1"))
+        let a2 = try #require(model.ensureAtom(noteID: "n1", excerpt: "乙。", sectionID: "s1"))
+        let a3 = try #require(model.ensureAtom(noteID: "n1", excerpt: "丙。", sectionID: "s2"))
+        let a4 = try #require(model.ensureAtom(noteID: "n1", excerpt: "丁。", sectionID: "s3"))
+        let r1 = try #require(model.ensureReference(atomID: a1.id))
+        let r2 = try #require(model.ensureReference(atomID: a2.id))
+        let r3 = try #require(model.ensureReference(atomID: a3.id))
+        let r4 = try #require(model.ensureReference(atomID: a4.id))
+        _ = model.ensureAtom(noteID: "n1", excerpt: "候选一。", sectionID: "s1")
+        _ = model.ensureAtom(noteID: "n1", excerpt: "候选二。", sectionID: "s3")
+
+        let pending = TextRun(text: "〔待补〕", attrs: InlineAttrs(citation: CitationResolver.pending()))
+        func doc(_ runs: [TextRun]) -> RichDoc {
+            RichDoc(paragraphs: [Paragraph(id: "p-\(UUID().uuidString)", runs: runs)])
+        }
+        model.sectionDocs = [
+            "s1": doc([
+                numberedMarker(refID: r1.id, label: "[1]", excerpt: "甲。"),
+                numberedMarker(refID: r2.id, label: "[2]", excerpt: "乙。"),
+            ]),
+            "s2": doc([
+                numberedMarker(refID: r3.id, label: "[1]", excerpt: "丙。"),
+                pending,
+            ]),
+            "s3": doc([numberedMarker(refID: r4.id, label: "[1]", excerpt: "丁。")]),
+        ]
+
+        // 只选中一节：统计只算这一节的 2 条引用、1 条候选，待解决 0。
+        model.selectNode("s1")
+        model.selectSidebarTab(.project, refresh: false)
+        model.selectSidebarTab(.support, refresh: false)
+        #expect(model.activeCitationScope == .currentSection)
+        #expect(model.citationScopeTitle(model.activeCitationScope) == "所选小节")
+        #expect(model.citationScopeSectionIDs(model.activeCitationScope) == ["s1"])
+        var counts = model.citationFolderCounts
+        #expect(counts.used == 2)
+        #expect(counts.candidates == 1)
+        #expect(counts.pending == 0)
+
+        // 选中整章（卷/章）：按这一章的小节合计。
+        model.selectNode("f1")
+        #expect(model.citationScopeSectionIDs(model.activeCitationScope) == ["s1", "s2"])
+        #expect(model.citationScopeTitle(model.activeCitationScope) == "所选章节（2 节）")
+        counts = model.citationFolderCounts
+        #expect(counts.used == 3)
+        #expect(counts.candidates == 1)
+        #expect(counts.pending == 1)
+
+        // 在面板里切到全项目：按整个项目统计。
+        model.citationPanelScope = .project
+        #expect(model.activeCitationScope == .project)
+        counts = model.citationFolderCounts
+        #expect(counts.used == 4)
+        #expect(counts.candidates == 2)
+        #expect(counts.pending == 1)
+    }
+
     @Test func rulesTextAcceptsPresetsAndCountsLines() {
         let host = makeHost()
         defer { host.cleanup() }
@@ -220,6 +289,7 @@ struct CitationPanelTests {
         ])
         model.openSession(sectionIDs: [sid], selected: sid)
 
+        model.selectSidebarTab(.support, refresh: false)
         model.citationPanelScope = .project
         model.citationPanelQuery = "注意力"
         model.openCitationPanel(.used)

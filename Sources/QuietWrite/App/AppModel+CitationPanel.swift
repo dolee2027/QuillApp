@@ -114,12 +114,17 @@ extension AppModel {
             .sorted { $0.createdAt > $1.createdAt }
     }
 
+    /// 侧栏与面板的文件夹计数：按当前生效范围统计（所选小节 / 所选章节 / 全项目）。
     var citationFolderCounts: CitationFolderCounts {
-        let used = usedReferenceIDsInDocuments()
+        citationFolderCounts(in: activeCitationScope)
+    }
+
+    func citationFolderCounts(in scope: CitationScope) -> CitationFolderCounts {
         var counts = CitationFolderCounts()
-        counts.candidates = citations.atoms.filter { !isAtomUsed($0.id, usedRefs: used) }.count
-        counts.used = supportUsedCitations.count
-        counts.pending = supportPendingItems.count
+        counts.candidates = filteredCandidateAtoms(scope: scope, query: "").count
+        counts.used = filteredUsedCitations(scope: scope, query: "").count
+        counts.pending = filteredPendingItems(scope: scope, query: "").count
+        // 规则是整库通用文本，不随章节范围缩减。
         counts.rules = citationRuleLineCount + support.conventions.count
         return counts
     }
@@ -183,7 +188,7 @@ extension AppModel {
             citationPanelOrigin = nil
         }
         citationSuspendedCategory = nil
-        if sidebarTab != .support { selectSidebarTab(.support) }
+        if sidebarTab != .support { selectSidebarTab(.support, reseedCitationScope: false) }
         withAnimation(.easeOut(duration: 0.16)) {
             citationPanelCategory = category
         }
@@ -230,21 +235,92 @@ extension AppModel {
 
     // MARK: - Scope
 
+    /// 点开侧栏「引用」页签时，范围默认跟随当前在项目里选中的内容：
+    /// 一节就是这一节，一卷/章就是整章，多选就是所选并集；没有可统计的选中内容时看全项目。
+    func syncCitationScopeToSelection() {
+        if workspace == .writing, !currentSessionIDs.isEmpty {
+            citationPanelScope = .currentSection
+        } else if !citationSelectionSectionIDs().isEmpty {
+            citationPanelScope = .selection
+        } else {
+            citationPanelScope = .project
+        }
+    }
+
+    /// 当前生效的统计范围：选中的范围不存在时自动退回所选章节或全项目。
+    var activeCitationScope: CitationScope {
+        let choices = citationScopeChoices
+        if choices.contains(where: { $0.scope == citationPanelScope }) { return citationPanelScope }
+        if choices.contains(where: { $0.scope == .selection }) { return .selection }
+        return choices.first?.scope ?? .project
+    }
+
+    func citationScopeTitle(_ scope: CitationScope) -> String {
+        switch scope {
+        case .currentSection:
+            return citationCurrentScopeTitle
+        case .selection:
+            return citationSelectionScopeTitle
+        case .project:
+            return L("全项目")
+        }
+    }
+
     var citationScopeChoices: [CitationScopeChoice] {
         var choices: [CitationScopeChoice] = []
-        let currentCount = currentSessionIDs.count
-        choices.append(CitationScopeChoice(scope: .currentSection, title: currentCount > 1 ? LF("当前 %d 节", currentCount) : L("当前小节")))
+        let currentIDs = currentSectionScopeIDs()
+        if !currentIDs.isEmpty {
+            choices.append(CitationScopeChoice(scope: .currentSection, title: citationCurrentScopeTitle))
+        }
         let selectedSections = citationSelectionSectionIDs()
-        if !selectedSections.isEmpty, selectedSections != Set(currentSessionIDs) {
-            choices.append(CitationScopeChoice(scope: .selection, title: LF("所选（%d 节）", selectedSections.count)))
+        if !selectedSections.isEmpty, selectedSections != currentIDs {
+            choices.append(CitationScopeChoice(scope: .selection, title: citationSelectionScopeTitle))
         }
         choices.append(CitationScopeChoice(scope: .project, title: L("全项目")))
         return choices
     }
 
+    private var citationRootSelectionIDs: [String] {
+        if !selectedBinderNodes.isEmpty { return selectedBinderNodes }
+        if let selected = selectedNodeID { return [selected] }
+        return []
+    }
+
+    private var citationCurrentScopeTitle: String {
+        let roots = citationRootSelectionIDs
+        if roots.count == 1, let id = roots.first, let node = node(id: id), node.kind == .folder {
+            return LF("所选章节（%d 节）", currentSectionScopeIDs().count)
+        }
+        if roots.count == 1, let id = roots.first, let node = node(id: id), node.kind == .section {
+            return L("所选小节")
+        }
+        if roots.count > 1 {
+            return LF("所选（%d 节）", currentSectionScopeIDs().count)
+        }
+        return currentSessionIDs.count > 1 ? LF("当前 %d 节", currentSessionIDs.count) : L("当前小节")
+    }
+
+    private var citationSelectionScopeTitle: String {
+        let count = citationSelectionSectionIDs().count
+        let roots = citationRootSelectionIDs
+        if roots.count == 1, let id = roots.first, let node = node(id: id), node.kind == .folder {
+            return LF("所选章节（%d 节）", count)
+        }
+        if roots.count == 1 {
+            return L("所选小节")
+        }
+        return LF("所选（%d 节）", count)
+    }
+
+    private func currentSectionScopeIDs() -> Set<String> {
+        if !currentSessionIDs.isEmpty { return Set(currentSessionIDs) }
+        if let sid = currentWritingSectionID { return [sid] }
+        return []
+    }
+
     private func citationSelectionSectionIDs() -> Set<String> {
         var ids: [String] = []
-        for id in selectedBinderNodes {
+        for id in citationRootSelectionIDs {
             guard let node = node(id: id) else { continue }
             if node.kind == .section {
                 ids.append(id)
@@ -261,12 +337,10 @@ extension AppModel {
         case .project:
             return nil
         case .currentSection:
-            if !currentSessionIDs.isEmpty { return Set(currentSessionIDs) }
-            if let sid = currentWritingSectionID { return [sid] }
-            return []
+            return currentSectionScopeIDs()
         case .selection:
             let ids = citationSelectionSectionIDs()
-            if ids.isEmpty { return citationScopeSectionIDs(.currentSection) }
+            if ids.isEmpty { return currentSectionScopeIDs() }
             return ids
         }
     }

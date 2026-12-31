@@ -595,8 +595,12 @@ final class AppModel: ObservableObject {
     }
 
     /// 切换侧栏页签并持久化，避免直接改 `sidebarTab` 导致重启后丢失。
-    func selectSidebarTab(_ tab: SidebarTab, refresh: Bool = true) {
+    func selectSidebarTab(_ tab: SidebarTab, refresh: Bool = true, reseedCitationScope: Bool = true) {
+        let enteringCitation = tab == .support && sidebarTab != .support
         sidebarTab = tab
+        if enteringCitation, reseedCitationScope {
+            syncCitationScopeToSelection()
+        }
         if refresh && tab == .research {
             refreshNotesFromDisk()
         }
@@ -1095,6 +1099,7 @@ final class AppModel: ObservableObject {
             citationSuspendedCategory = nil
             citationPanelOrigin = nil
             citationPanelQuery = ""
+            citationPanelScope = .currentSection
             // 切换写作项目后不保留上一个项目的后退 / 前进记录，避免跨项目串内容。
             clearNavigationHistory()
             var s = settings

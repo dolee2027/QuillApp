@@ -33,6 +33,16 @@ struct CitationSidebarView: View {
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 10))
+                        Text(LF("统计范围：%@", model.citationScopeTitle(model.activeCitationScope)))
+                            .font(.system(size: 10.5))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundColor(model.theme.secondaryText)
+                    .help(L("在项目里选中小节、卷/章或多选时按所选范围统计；在引用面板的筛选栏可切到全项目"))
                     Button {
                         model.openBibliographyDialog(scope: model.defaultBibliographyScope)
                     } label: {
@@ -303,9 +313,7 @@ struct CitationPanelView: View {
     }
 
     private var activeScope: CitationScope {
-        let choices = availableScopes
-        if choices.contains(where: { $0.scope == scope }) { return scope }
-        return choices.first?.scope ?? .project
+        model.activeCitationScope
     }
 
     private var filterBar: some View {
