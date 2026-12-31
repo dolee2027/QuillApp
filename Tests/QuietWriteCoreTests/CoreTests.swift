@@ -1385,8 +1385,9 @@ struct SettingsTests {
         #expect(OutlineTree.sectionIDs(in: outline).count >= 6)
         let welcome = try JSONCoding.read(RichDoc.self, from: projectDir.appendingPathComponent("sections/help_welcome.qwdoc.json"))
         #expect(welcome.plainText.contains("Quill"))
-        let ai = try JSONCoding.read(RichDoc.self, from: projectDir.appendingPathComponent("sections/help_ai.qwdoc.json"))
-        #expect(ai.plainText.contains(L("标准 / 计划 / 仅回答")))
+        let web = try JSONCoding.read(RichDoc.self, from: projectDir.appendingPathComponent("sections/help_web.qwdoc.json"))
+        #expect(web.plainText.contains("Exa"))
+        #expect(web.plainText.contains("参考文献"))
     }
 
     @Test func numericFormatPlaceholdersMatchEnglishTable() {
