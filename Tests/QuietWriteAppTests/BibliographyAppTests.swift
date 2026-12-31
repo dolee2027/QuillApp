@@ -138,6 +138,41 @@ struct BibliographyAppTests {
         #expect(model.sectionDocs[target]?.plainText.contains("(2016)") == true || model.sectionDocs[target]?.plainText.contains("〔待补：年份〕") == true)
     }
 
+    @Test func numberedBibliographyKeepsEveryNumberWhenOneSourceHasMultipleCitations() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [OutlineNode(id: "s1", title: "第一节", kind: .section)]
+        model.notes = [
+            Note(id: "n1", title: "深度工作", body: "甲句。乙句。"),
+            Note(id: "n2", title: "娱乐至死", body: "丙句。"),
+        ]
+        let a1 = model.ensureAtom(noteID: "n1", excerpt: "甲句。", sectionID: "s1")
+        let a2 = model.ensureAtom(noteID: "n1", excerpt: "乙句。", sectionID: "s1")
+        let a3 = model.ensureAtom(noteID: "n2", excerpt: "丙句。", sectionID: "s1")
+        let r1 = model.ensureReference(atomID: a1?.id ?? "")
+        let r2 = model.ensureReference(atomID: a2?.id ?? "")
+        let r3 = model.ensureReference(atomID: a3?.id ?? "")
+        // 阅读顺序：n1（[1]）、n2（[2]）、n1 的另一段摘录（[3]）。
+        model.sectionDocs = [
+            "s1": RichDoc(paragraphs: [
+                Paragraph(id: "p1", runs: [marker(refID: r1?.id ?? "", excerpt: "甲句。", noteID: "n1")]),
+                Paragraph(id: "p2", runs: [marker(refID: r3?.id ?? "", excerpt: "丙句。", noteID: "n2")]),
+                Paragraph(id: "p3", runs: [marker(refID: r2?.id ?? "", excerpt: "乙句。", noteID: "n1")]),
+            ]),
+        ]
+
+        let plan = model.makeBibliographyPlan(for: .sections(["s1"]))
+        #expect(plan.entries.compactMap(\.number) == [1, 2, 3])
+        let lines = model.formattedBibliography(plan: plan, style: .gbt7714)
+        #expect(lines.count == 2)
+        // 同一来源的两条引用编号合并显示，不能丢掉 [3]。
+        #expect(lines[0].hasPrefix("[1,3] "))
+        #expect(lines[0].contains("深度工作"))
+        #expect(lines[1].hasPrefix("[2] "))
+        #expect(lines[1].contains("娱乐至死"))
+    }
+
     @Test func applyBibliographyUpdatesOpenEditorInsteadOfBeingOverwrittenByStaleText() throws {
         let host = makeHost()
         defer { host.cleanup() }

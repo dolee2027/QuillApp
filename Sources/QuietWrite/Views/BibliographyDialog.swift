@@ -162,7 +162,7 @@ struct BibliographyDialog: View {
     private func previewSection(_ plan: BibliographyPlan) -> some View {
         let lines = model.formattedBibliography(plan: plan, style: style)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(L("预览"), L("生成后就是普通可编辑正文，可继续手动修改。"))
+            sectionTitle(L("预览"), L("生成后就是普通可编辑正文，可继续手动修改；同一来源被多条引用指向时编号合并显示（如 [1,3]）。"))
             if lines.isEmpty {
                 Text(L("这个范围里还没有带编号的引用。先在正文里添加出处，再来生成。"))
                     .font(.system(size: 11.5))

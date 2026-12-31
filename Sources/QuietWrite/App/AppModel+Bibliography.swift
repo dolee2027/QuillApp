@@ -197,16 +197,29 @@ extension AppModel {
     // MARK: - Format
 
     /// 预览行：GB/T 7714 按引用顺序编号，其余样式按作者/题名排序且不编号。
+    /// 同一来源作品被多条引用（不同摘录）指向时，把所有编号合并显示在一条里（如 `[1,3]`），不会漏号。
     func formattedBibliography(plan: BibliographyPlan, style: CitationStyle) -> [String] {
         if style.numbered {
-            let numberBySource = Dictionary(plan.entries.compactMap { entry in entry.number.map { (entry.sourceID, $0) } }, uniquingKeysWith: { first, _ in first })
+            var numbersBySource: [String: [Int]] = [:]
+            for entry in plan.entries {
+                guard let number = entry.number else { continue }
+                var numbers = numbersBySource[entry.sourceID] ?? []
+                if !numbers.contains(number) { numbers.append(number) }
+                numbersBySource[entry.sourceID] = numbers
+            }
+            for key in numbersBySource.keys {
+                numbersBySource[key]?.sort()
+            }
             let ordered = plan.sources.sorted { lhs, rhs in
-                (numberBySource[lhs.id] ?? Int.max) < (numberBySource[rhs.id] ?? Int.max)
+                let a = numbersBySource[lhs.id]?.first ?? Int.max
+                let b = numbersBySource[rhs.id]?.first ?? Int.max
+                return a < b
             }
             return ordered.map { source in
                 let text = BibliographyFormatter.format(source, style: style)
-                if let number = numberBySource[source.id] {
-                    return "[\(number)] \(text)"
+                if let numbers = numbersBySource[source.id], !numbers.isEmpty {
+                    let label = "[" + numbers.map(String.init).joined(separator: ",") + "]"
+                    return "\(label) \(text)"
                 }
                 return text
             }
