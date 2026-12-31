@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 风格，版本号采用 `主版本.次版本.修订号`。
 
+## [0.4.4] - 2026-12-31
+
+### 修复
+
+- 测试进程不再访问系统钥匙串：所有应用测试宿主在创建 `AppModel` 前启用进程内钥匙串替身，并修复联网检索测试里永远不生效的判断；`KeychainStore` 在 swiftpm-testing-helper / XCTest 进程中默认使用内存替身。`swift test` 不再弹出「swiftpm-testing-helper 想要使用钥匙串 com.quietwrite.app」的密码框。正式应用仍使用系统钥匙串保存 API Key，行为不变。
+
 ## [0.4.3] - 2026-12-31
 
 ### 修复

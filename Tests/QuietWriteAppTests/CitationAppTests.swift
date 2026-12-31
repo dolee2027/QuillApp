@@ -36,6 +36,8 @@ struct CitationAppTests {
     }
 
     private func makeHost() -> TempHost {
+        // 测试进程不访问系统钥匙串，避免 swift test 弹出密码授权框。
+        KeychainStore.enableInMemoryStoreForTesting()
         _ = NSApplication.shared
         let previous = UserDefaults.standard.string(forKey: LibraryLayout.defaultsKey)
         let root = FileManager.default.temporaryDirectory

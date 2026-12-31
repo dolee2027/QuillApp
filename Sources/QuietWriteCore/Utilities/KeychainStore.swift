@@ -21,9 +21,19 @@ public enum KeychainStore {
     public static let embeddingKeyAccount = "embedding.apiKey"
 
     /// 仅供测试：开启后所有读写走进程内字典，完全不触碰系统钥匙串。
-    public static var usesInMemoryStore = false
+    /// 测试进程默认开启，即使某个新测试忘了显式打开也不会弹钥匙串密码框。
+    public static var usesInMemoryStore = isRunningUnderTests
+
+    private static let isRunningUnderTests: Bool = {
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestConfigurationFilePath"] != nil || env["XCTestBundlePath"] != nil { return true }
+        let name = ProcessInfo.processInfo.processName
+        return name == "swiftpm-testing-helper" || name == "xctest"
+    }()
+
     private static var memoryStore: [String: String] = [:]
 
+    /// 仅供测试：显式启用内存替身并清空其中的测试数据。
     public static func enableInMemoryStoreForTesting() {
         usesInMemoryStore = true
         memoryStore.removeAll()
