@@ -94,11 +94,11 @@ struct CitationWorkspaceTests {
         let fixed = Date(timeIntervalSince1970: 1_700_000_000)
         let atom = CitationAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: "s1", createdAt: fixed)
         let reference = CitationReference(atomID: atom.id, createdAt: fixed)
-        let rule = CitationRule(text: "只引已出版资料", createdAt: fixed)
+        let ruleText = "## 引用\n- 只引已出版资料"
         let source = SourceWork(noteIDs: ["n1"], title: "深度工作", authors: ["Cal Newport"], year: "2016", confirmed: true, updatedAt: fixed)
         let workspace = CitationWorkspace(atoms: [atom],
                                           references: [reference],
-                                          rules: [rule],
+                                          rulesText: ruleText,
                                           sources: [source],
                                           upgradedProjectIDs: ["p1"])
         try store.save(workspace)
@@ -109,6 +109,26 @@ struct CitationWorkspaceTests {
         #expect(FileManager.default.fileExists(atPath: store.referencesURL.path))
         #expect(FileManager.default.fileExists(atPath: store.rulesURL.path))
         #expect(FileManager.default.fileExists(atPath: store.sourcesURL.path))
+    }
+
+    @Test("旧条目式引用规则读入时并成规则文本，清空后不会被重新迁移回来")
+    func legacyRulesMigrateToText() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("qw-rules-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = CitationStore(dir: dir)
+        let legacy = """
+        {"schemaVersion":1,"rules":[{"id":"r1","text":"只引已出版资料","isEnabled":true,"createdAt":"2026-01-01T00:00:00Z"},{"id":"r2","text":"书目缺项先列待补","isEnabled":false,"createdAt":"2026-01-01T00:00:00Z"}]}
+        """
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(legacy.utf8).write(to: store.rulesURL)
+        let loaded = store.load()
+        #expect(loaded.workspace.rulesText == "- 只引已出版资料\n- 书目缺项先列待补")
+        #expect(loaded.workspace.rules.isEmpty)
+
+        var cleared = loaded.workspace
+        cleared.rulesText = ""
+        try store.save(cleared)
+        #expect(store.load().workspace.rulesText.isEmpty)
     }
 
     @Test("损坏的引用文件会另存备份并给出问题提示")

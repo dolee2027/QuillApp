@@ -1018,24 +1018,6 @@ struct RelatedQuerySection: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundColor(model.theme.text)
                 Spacer(minLength: 6)
-                if model.relatedReturnContext != nil {
-                    Button {
-                        model.returnFromRelatedSource()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.uturn.backward")
-                                .font(.system(size: 9, weight: .medium))
-                            Text(L("返回正文"))
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .foregroundColor(model.theme.accent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(model.theme.accent.opacity(0.12)))
-                    }
-                    .buttonStyle(.plain)
-                    .help(L("回到离开前的小节、选区与滚动位置"))
-                }
                 Button {
                     model.clearRelatedQuery()
                 } label: {
@@ -1129,6 +1111,25 @@ private struct RelatedHitCard: View {
                     model.saveRelatedCandidate(hit)
                 }
                 Spacer(minLength: 0)
+                if model.relatedReturnContext != nil, model.relatedActiveHitID == hit.id {
+                    Button {
+                        model.returnFromRelatedSource()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 8.5, weight: .medium))
+                            Text(L("返回正文"))
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundColor(model.theme.accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(model.theme.accent.opacity(0.12)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("回到这条的出发位置：小节、选区与滚动"))
+                }
             }
             .padding(.top, 1)
         }
@@ -1141,6 +1142,8 @@ private struct RelatedHitCard: View {
     private var scoreBadge: some View {
         Button(action: toggleExpanded) {
             HStack(spacing: 2.5) {
+                Text(L("相关度"))
+                    .font(.system(size: 9.5, weight: .medium))
                 Text("\(Int(hit.score.rounded()))")
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                 if hit.breakdown != nil {

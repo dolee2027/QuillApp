@@ -61,7 +61,9 @@ struct HelpProjectTests {
         let workspace = loaded.workspace
         #expect(workspace.atoms.count >= 15)
         #expect(workspace.references.count >= 15)
-        #expect(workspace.rules.count == 2)
+        #expect(workspace.rules.isEmpty)
+        #expect(workspace.rulesText.contains("## 引用"))
+        #expect(workspace.rulesText.contains("不编造"))
         #expect(workspace.sources.count == 4)
 
         // 每个新式引用的 refID 都能在引用仓找到对应引用与原子。
@@ -140,7 +142,8 @@ struct HelpProjectTests {
         #expect(!HelpProject.needsUpgrade(in: root))
         let workspace = CitationStore(layout: layout).load().workspace
         #expect(!workspace.atoms.contains { $0.id == "atom_old_leftover" })
-        #expect(workspace.rules.count == 2)
+        #expect(workspace.rules.isEmpty)
+        #expect(workspace.rulesText.contains("## 通用"))
 
         // 再次调用不改变任何东西。
         let before = workspace

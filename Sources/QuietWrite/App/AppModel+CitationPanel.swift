@@ -120,8 +120,16 @@ extension AppModel {
         counts.candidates = citations.atoms.filter { !isAtomUsed($0.id, usedRefs: used) }.count
         counts.used = supportUsedCitations.count
         counts.pending = supportPendingItems.count
-        counts.rules = citations.rules.count + support.conventions.count
+        counts.rules = citationRuleLineCount + support.conventions.count
         return counts
+    }
+
+    /// 规则文本里实际写了内容的行数（不含标题与空行）。
+    var citationRuleLineCount: Int {
+        citations.rulesText.split(whereSeparator: \.isNewline).filter { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            return !line.isEmpty && !line.hasPrefix("#")
+        }.count
     }
 
     // MARK: - Panel open/close
@@ -137,12 +145,45 @@ extension AppModel {
         }
         saveEditorNow()
         if sidebarTab != .support { selectSidebarTab(.support) }
+        if citationPanelCategory == nil {
+            if citationSuspendedCategory != nil {
+                // 从定位/看原文回来：正文里已定位时更新离开位置，看原文时保留原正文位置。
+                if workspace == .writing { citationPanelOrigin = captureWorkspacePosition() }
+                citationSuspendedCategory = nil
+            } else if citationPanelOrigin == nil {
+                citationPanelOrigin = captureWorkspacePosition()
+            }
+        }
         withAnimation(.easeOut(duration: 0.16)) {
             citationPanelCategory = category
         }
     }
 
     func selectCitationPanelCategory(_ category: CitationCategory) {
+        if citationPanelCategory == .rules, category != .rules { flushCitationRulesIfNeeded() }
+        withAnimation(.easeOut(duration: 0.16)) {
+            citationPanelCategory = category
+        }
+    }
+
+    /// 暂时收起引用面板去正文定位或看原文：记住类别，不恢复原位置，顶部会出现「返回引用」。
+    func suspendCitationPanelForNavigation() {
+        guard let category = citationPanelCategory else { return }
+        citationSuspendedCategory = category
+        citationPanelCategory = nil
+    }
+
+    /// 从正文或原文点「返回引用」：回到离开时的类别，范围与搜索词也保留。
+    func returnToCitationPanel() {
+        guard let category = citationSuspendedCategory else { return }
+        saveEditorNow()
+        if workspace == .writing {
+            citationPanelOrigin = captureWorkspacePosition()
+        } else if workspace == .outline {
+            citationPanelOrigin = nil
+        }
+        citationSuspendedCategory = nil
+        if sidebarTab != .support { selectSidebarTab(.support) }
         withAnimation(.easeOut(duration: 0.16)) {
             citationPanelCategory = category
         }
@@ -151,26 +192,40 @@ extension AppModel {
     /// 关闭引用面板，回到原来的正文或资料。
     func closeCitationPanel() {
         guard citationPanelCategory != nil else { return }
+        flushCitationRulesIfNeeded()
         citationPanelCategory = nil
-        if case .note(let id) = workspace {
-            if let note = noteDraft ?? notes.first(where: { $0.id == id }) ?? researchStore.load(id: id) {
-                let doc = note.doc
-                    ?? researchStore.loadRichDoc(id: id, project: note.project, folder: note.folder)
-                    ?? RichDoc.fromPlainText(note.bodyText)
-                let projectID = researchProjects.contains(where: { $0.id == note.project }) ? note.project : currentResearchID
-                let assets = layout.researchAssetsDir(projectID)
-                try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
-                noteEditor.assetsDir = assets
-                noteEditor.present(merged: Scrivenings.merge([(note.id, doc)]),
-                                   sectionIDs: [note.id],
-                                   settings: settings,
-                                   theme: theme)
-                DispatchQueue.main.async { [weak self] in self?.noteEditor.makeFirstResponder() }
+        citationSuspendedCategory = nil
+        if let origin = citationPanelOrigin {
+            citationPanelOrigin = nil
+            restoreWorkspacePosition(origin, forceReload: true) { [weak self] in
+                self?.editor.makeFirstResponder()
             }
+            return
+        }
+        // 没有记录到位置时的兜底：按当前工作区重新挂上编辑器。
+        if case .note(let id) = workspace {
+            presentNoteEditor(noteID: id)
         } else if workspace == .writing, hasActiveSession {
             openSession(sectionIDs: currentSessionIDs, selected: selectedNodeID)
             DispatchQueue.main.async { [weak self] in self?.editor.makeFirstResponder() }
         }
+    }
+
+    /// 重新把一条资料挂到资料编辑器（引用面板关闭时编辑器视图曾卸载）。
+    func presentNoteEditor(noteID: String) {
+        guard let note = noteDraft ?? notes.first(where: { $0.id == noteID }) ?? researchStore.load(id: noteID) else { return }
+        let doc = note.doc
+            ?? researchStore.loadRichDoc(id: noteID, project: note.project, folder: note.folder)
+            ?? RichDoc.fromPlainText(note.bodyText)
+        let projectID = researchProjects.contains(where: { $0.id == note.project }) ? note.project : currentResearchID
+        let assets = layout.researchAssetsDir(projectID)
+        try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        noteEditor.assetsDir = assets
+        noteEditor.present(merged: Scrivenings.merge([(note.id, doc)]),
+                           sectionIDs: [note.id],
+                           settings: settings,
+                           theme: theme)
+        DispatchQueue.main.async { [weak self] in self?.noteEditor.makeFirstResponder() }
     }
 
     // MARK: - Scope
@@ -285,7 +340,7 @@ extension AppModel {
             return
         }
         let panelOpen = citationPanelCategory != nil
-        if panelOpen { closeCitationPanel() }
+        if panelOpen { suspendCitationPanelForNavigation() }
         let preferred = atom.sectionID.flatMap { node(id: $0)?.kind == .section ? $0 : nil }
         let target: String?
         if workspace == .writing, hasActiveSession, preferred == nil || currentSessionIDs.contains(preferred ?? "") {
@@ -323,7 +378,7 @@ extension AppModel {
 
     /// 已选用「定位到正文」：跳到编号所在位置并回到编辑器。
     func locateUsedCitation(_ item: SupportUsedCitation) {
-        if citationPanelCategory != nil { closeCitationPanel() }
+        if citationPanelCategory != nil { suspendCitationPanelForNavigation() }
         DispatchQueue.main.async { [weak self] in
             self?.jumpToSupportLocation(sectionID: item.sectionID, utf16Location: item.utf16Location)
         }
@@ -331,6 +386,7 @@ extension AppModel {
 
     /// 已选用「看原文」：新式引用跳到命中句，旧式引用沿用原来的摘录定位。
     func openUsedCitationSource(_ item: SupportUsedCitation) {
+        if citationPanelCategory != nil { suspendCitationPanelForNavigation() }
         if let refID = item.citation.refID, !refID.isEmpty {
             openNumberedCitation(refID: refID)
         } else {
@@ -340,7 +396,7 @@ extension AppModel {
 
     /// 待解决「定位到正文」：跳到该引用所在位置并返回编辑器。
     func locatePendingCitation(_ item: SupportPendingItem) {
-        if citationPanelCategory != nil { closeCitationPanel() }
+        if citationPanelCategory != nil { suspendCitationPanelForNavigation() }
         DispatchQueue.main.async { [weak self] in
             self?.jumpToSupportLocation(sectionID: item.sectionID, utf16Location: item.utf16Location)
         }
@@ -352,7 +408,7 @@ extension AppModel {
             setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
             return
         }
-        if citationPanelCategory != nil { closeCitationPanel() }
+        if citationPanelCategory != nil { suspendCitationPanelForNavigation() }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.jumpToSupportLocation(sectionID: item.sectionID, utf16Location: item.utf16Location)
@@ -364,22 +420,32 @@ extension AppModel {
 
     // MARK: - Rules
 
-    @discardableResult
-    func addCitationRule(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        updateCitations { $0.rules.append(CitationRule(text: trimmed)) }
-        return true
-    }
-
-    func deleteCitationRule(id: String) {
-        updateCitations { $0.rules.removeAll { $0.id == id } }
-    }
-
-    func toggleCitationRule(id: String) {
-        updateCitations { workspace in
-            guard let index = workspace.rules.firstIndex(where: { $0.id == id }) else { return }
-            workspace.rules[index].isEnabled.toggle()
+    /// 规则文本整库通用：内存里即时生效（AI 请求马上能读到），磁盘防抖写入。
+    func updateCitationRulesText(_ text: String) {
+        guard citations.rulesText != text else { return }
+        citations.rulesText = text
+        if !citations.rules.isEmpty { citations.rules = [] }
+        citationRulesSaveTask?.cancel()
+        citationRulesSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return }
+            self?.saveCitations()
         }
+    }
+
+    func flushCitationRulesIfNeeded() {
+        guard citationRulesSaveTask != nil else { return }
+        citationRulesSaveTask?.cancel()
+        citationRulesSaveTask = nil
+        saveCitations()
+    }
+
+    /// 把预设文本插入规则：空文本时整段填入，否则空一行后追加；之后当作普通文本自由修改。
+    func insertRulePreset(_ preset: RulePreset) {
+        let addition = preset.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !addition.isEmpty else { return }
+        let current = citations.rulesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = current.isEmpty ? addition + "\n" : current + "\n\n" + addition + "\n"
+        updateCitationRulesText(next)
     }
 }

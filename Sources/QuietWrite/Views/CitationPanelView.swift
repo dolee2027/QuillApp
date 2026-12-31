@@ -183,15 +183,18 @@ struct CitationPanelView: View {
     @EnvironmentObject var model: AppModel
     let category: CitationCategory
 
-    @State private var scope: CitationScope = .currentSection
-    @State private var searchText = ""
-    @State private var newRuleText = ""
     @State private var newConventionText = ""
     @State private var newConventionInSection = false
-    @State private var didPickInitialScope = false
 
     private var counts: CitationFolderCounts { model.citationFolderCounts }
-    private var needle: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var needle: String { model.citationPanelQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var scope: CitationScope {
+        get { model.citationPanelScope }
+        nonmutating set { model.citationPanelScope = newValue }
+    }
+    private var searchText: Binding<String> {
+        Binding(get: { model.citationPanelQuery }, set: { model.citationPanelQuery = $0 })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -211,12 +214,6 @@ struct CitationPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(model.theme.editorBackground)
-        .onAppear {
-            guard !didPickInitialScope else { return }
-            didPickInitialScope = true
-            let hasCurrent = !(model.citationScopeSectionIDs(.currentSection) ?? []).isEmpty
-            scope = hasCurrent ? .currentSection : .project
-        }
     }
 
     // MARK: Top bar
@@ -337,12 +334,12 @@ struct CitationPanelView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 10.5))
                     .foregroundColor(model.theme.secondaryText)
-                TextField(L("搜索片段、来源或小节…"), text: $searchText)
+                TextField(L("搜索片段、来源或小节…"), text: searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
                     .foregroundColor(model.theme.text)
-                if !searchText.isEmpty {
-                    Button { searchText = "" } label: {
+                if !model.citationPanelQuery.isEmpty {
+                    Button { model.citationPanelQuery = "" } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 10.5))
                             .foregroundColor(model.theme.secondaryText.opacity(0.7))
@@ -458,78 +455,78 @@ struct CitationPanelView: View {
 
     private var rulesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L("引用规则"))
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundColor(model.theme.text)
-            Text(L("写给自己的长期约束，生成参考文献或核对出处时会参考。"))
-                .font(.system(size: 11))
-                .foregroundColor(model.theme.secondaryText)
-            if model.citations.rules.isEmpty {
-                Text(L("还没有引用规则。"))
-                    .font(.system(size: 11.5))
-                    .foregroundColor(model.theme.secondaryText.opacity(0.8))
-                    .padding(.vertical, 4)
-            } else {
-                ForEach(model.citations.rules) { rule in
-                    HStack(alignment: .top, spacing: 8) {
-                        Toggle("", isOn: Binding(get: { rule.isEnabled }, set: { _ in model.toggleCitationRule(id: rule.id) }))
-                            .labelsHidden()
-                            .toggleStyle(.checkbox)
-                            .controlSize(.small)
-                            .tint(model.theme.accent)
-                        Text(rule.text)
-                            .font(.system(size: 12))
-                            .foregroundColor(rule.isEnabled ? model.theme.text : model.theme.secondaryText)
-                            .strikethrough(!rule.isEnabled, color: model.theme.secondaryText.opacity(0.6))
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        Button { model.deleteCitationRule(id: rule.id) } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10.5))
-                                .foregroundColor(model.theme.secondaryText)
-                                .frame(width: 22, height: 22)
-                        }
-                        .buttonStyle(.plain)
-                        .help(L("删除规则"))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.4)))
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("规则"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(model.theme.text)
+                    Text(L("整库通用，随每次 AI 请求一起生效；可以用 Markdown 风格的文字自由书写。"))
+                        .font(.system(size: 11))
+                        .foregroundColor(model.theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 8)
+                Menu {
+                    ForEach(RulePreset.all) { preset in
+                        Button {
+                            model.insertRulePreset(preset)
+                        } label: {
+                            Text("\(preset.title) · \(preset.summary)")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.rectangle.on.rectangle")
+                            .font(.system(size: 10))
+                        Text(L("插入预设"))
+                            .font(.system(size: 11, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 7.5, weight: .semibold))
+                    }
+                    .foregroundColor(model.theme.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(model.theme.accent.opacity(0.11)))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(L("把预设段落插入到规则末尾，插入后可以继续自由修改"))
             }
-            HStack(spacing: 8) {
-                TextField(L("新增一条引用规则…"), text: $newRuleText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+            ZStack(alignment: .topLeading) {
+                if model.citations.rulesText.isEmpty {
+                    Text(L("例如：\n## 引用\n- 只引用真正读过的资料，不编造作者、出版社、年份、页码。\n\n也可以点右上角「插入预设」开始。"))
+                        .font(.custom("STSongti-SC-Regular", size: 12.5))
+                        .foregroundColor(model.theme.secondaryText.opacity(0.72))
+                        .lineSpacing(3)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 11)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: Binding(get: { model.citations.rulesText },
+                                         set: { model.updateCitationRulesText($0) }))
+                    .font(.custom("STSongti-SC-Regular", size: 12.5))
                     .foregroundColor(model.theme.text)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.fieldBackground.opacity(0.55)))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
-                    .onSubmit { addRule() }
-                Button(L("添加")) { addRule() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(newRuleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? model.theme.secondaryText.opacity(0.5) : model.theme.accent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(model.theme.accent.opacity(0.10)))
-                    .disabled(newRuleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .lineSpacing(3)
+                    .scrollContentBackground(.hidden)
+                    .padding(5)
+                    .frame(minHeight: 220)
             }
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(model.theme.fieldBackground.opacity(0.4)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(model.theme.hairline.opacity(0.75), lineWidth: 1))
+            Text(L("规则是自由文本，会原样交给 AI；只对某一节生效的要求，请在下方「分节写作约定」里添加。"))
+                .font(.system(size: 10.5))
+                .foregroundColor(model.theme.secondaryText.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func addRule() {
-        guard model.addCitationRule(newRuleText) else { return }
-        newRuleText = ""
     }
 
     private var conventionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L("写作约定"))
+            Text(L("分节写作约定"))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundColor(model.theme.text)
-            Text(L("作者明确要求的写法，只对启用的约定生效，并随请求交给 AI 优先遵守。"))
+            Text(L("只对某一节或全书生效的写法，按条目管理，随请求交给 AI 优先遵守。"))
                 .font(.system(size: 11))
                 .foregroundColor(model.theme.secondaryText)
             if model.support.conventions.isEmpty {
@@ -699,7 +696,6 @@ private struct UsedCitationRow: View {
         switch item.status {
         case .changed: return L("来源已改动，仍保留采用时的摘录")
         case .missingNote: return L("来源已缺失，仍保留采用时的摘录")
-        case .legacy: return L("旧式整条资料引用")
         default: return nil
         }
     }
@@ -726,6 +722,15 @@ private struct UsedCitationRow: View {
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(model.theme.fieldBackground.opacity(0.8)))
                         .lineLimit(1)
+                    if item.status == .legacy {
+                        Text(L("未编号"))
+                            .font(.system(size: 10))
+                            .foregroundColor(model.theme.secondaryText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(model.theme.fieldBackground.opacity(0.8)))
+                            .help(L("早期按整篇资料添加的引用，没有具体摘录，所以不参与 [n] 编号；在正文中删除它，再用右键「添加出处…」重新选取句段即可改为编号引用。"))
+                    }
                 }
                 if !item.excerpt.isEmpty {
                     Text(item.excerpt)

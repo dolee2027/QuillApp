@@ -120,6 +120,24 @@ struct CoreModelTests {
         #expect(md.contains("不得编造出处"))
     }
 
+    @Test func contextBuilderInjectsRulesTextAndTruncates() {
+        let ctx = SelectionContext(projectName: "长文", sectionTitle: "第一节", targetText: "原文段落",
+                                   rulesText: "## 引用\n- 只引真正读过的资料")
+        let md = ContextBuilder.build(ctx)
+        #expect(md.contains("### 作者规则（整库通用，长期生效，优先遵守）"))
+        #expect(md.contains("- 只引真正读过的资料"))
+
+        let long = String(repeating: "规", count: ContextBuilder.maxRulesCharacters + 20)
+        let truncated = ContextBuilder.build(SelectionContext(projectName: "长文", sectionTitle: "第一节",
+                                                              targetText: "原文段落", rulesText: long))
+        #expect(truncated.contains("规则过长，已截断"))
+        #expect(!truncated.contains(String(repeating: "规", count: ContextBuilder.maxRulesCharacters + 1)))
+
+        let empty = ContextBuilder.build(SelectionContext(projectName: "长文", sectionTitle: "第一节",
+                                                          targetText: "原文段落", rulesText: "  \n "))
+        #expect(!empty.contains("### 作者规则"))
+    }
+
     @Test func noteBodyTextIsFreeformDoc() {
         // 资料只保留标题 + 正文：正文是一段自由书写的富文本，不再拆成摘录 / 批注字段。
         let note = Note(title: "书", body: "摘录\n\n心得")

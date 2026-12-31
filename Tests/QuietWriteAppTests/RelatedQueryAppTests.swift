@@ -70,6 +70,36 @@ struct RelatedQueryAppTests {
         #expect(model.relatedNotice == nil)
     }
 
+    @Test func viewingHitTracksActiveCardAndReturnsToOriginalSession() {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.outline = [OutlineNode(id: "s1", title: "第一节", kind: .section)]
+        model.currentSessionIDs = ["s1"]
+        model.selectedNodeID = "s1"
+        model.workspace = .writing
+        model.notes = [Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。")]
+
+        let hit = RetrievedSnippet(chunkID: 1,
+                                   noteID: "n1",
+                                   book: "深度工作",
+                                   author: "Cal Newport",
+                                   page: "87",
+                                   text: "注意力是稀缺资源。",
+                                   score: 82,
+                                   hitSentence: "注意力是稀缺资源。")
+        model.openHitSource(hit)
+        #expect(model.relatedActiveHitID == hit.id)
+        #expect(model.relatedReturnContext != nil)
+        #expect(model.workspace == .note("n1"))
+
+        model.returnFromRelatedSource()
+        #expect(model.relatedActiveHitID == nil)
+        #expect(model.relatedReturnContext == nil)
+        #expect(model.workspace == .writing)
+        #expect(model.currentSessionIDs == ["s1"])
+    }
+
     @Test func savingTheSameHitTwiceKeepsOneCandidate() async {
         let host = makeHost()
         defer { host.cleanup() }

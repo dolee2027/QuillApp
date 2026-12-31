@@ -196,6 +196,8 @@ final class AppModel: ObservableObject {
     @Published var relatedQueryLoading = false
     @Published var relatedNotice: String? = nil
     @Published var relatedReturnContext: RelatedReturnContext? = nil
+    /// 当前正在「看原文」的命中卡片 id；只有这条卡片显示「返回正文」。
+    @Published var relatedActiveHitID: Int64? = nil
     var relatedTask: Task<Void, Never>? = nil
     @Published var webSearchChecking = false
     @Published var webSearchTestMessage = ""
@@ -255,6 +257,15 @@ final class AppModel: ObservableObject {
     @Published var citationPickerRequest: CitationPickerRequest? = nil
     /// 主区域正在显示的引用管理面板；nil 表示正常显示正文/大纲/资料。
     @Published var citationPanelCategory: CitationCategory? = nil
+    /// 从引用面板点「定位到正文 / 看原文」暂时离开后，记住原来的类别，供顶部「返回引用」恢复。
+    @Published var citationSuspendedCategory: CitationCategory? = nil
+    /// 引用面板的范围与搜索词：返回面板时原样恢复。
+    @Published var citationPanelScope: CitationScope = .currentSection
+    @Published var citationPanelQuery: String = ""
+    /// 打开引用面板前的工作区位置；关闭面板时恢复到这里。
+    var citationPanelOrigin: RelatedReturnContext? = nil
+    /// 规则文本防抖落盘任务。
+    var citationRulesSaveTask: Task<Void, Never>? = nil
     @Published var bibliographyRequest: BibliographyRequest? = nil
 
     var currentSessionIDs: [String] = []
@@ -695,8 +706,14 @@ final class AppModel: ObservableObject {
         support = WritingSupportFile()
         citations = CitationWorkspace()
         citationPickerRequest = nil
-        clearRelatedQuery()
+        citationPanelCategory = nil
+        citationSuspendedCategory = nil
+        citationPanelOrigin = nil
+        citationPanelScope = .currentSection
+        citationPanelQuery = ""
         relatedReturnContext = nil
+        relatedActiveHitID = nil
+        clearRelatedQuery()
         outline = []
         sectionDocs = [:]
         selectedNodeID = nil
@@ -1076,6 +1093,10 @@ final class AppModel: ObservableObject {
             noteDraftDirty = false
             renamingNodeID = nil
             snapshotTakenThisSession = false
+            citationPanelCategory = nil
+            citationSuspendedCategory = nil
+            citationPanelOrigin = nil
+            citationPanelQuery = ""
             var s = settings
             s.lastProjectID = id
             settings = s
@@ -1559,6 +1580,7 @@ final class AppModel: ObservableObject {
         saveEditorNow()
         flushNoteDraftIfNeeded()
         relatedReturnContext = nil
+        relatedActiveHitID = nil
         relatedTask?.cancel()
         citationPanelCategory = nil
         noteEditor.detach()
@@ -1670,6 +1692,7 @@ final class AppModel: ObservableObject {
         saveEditorNow()
         saveOutlineNow()
         saveNoteEditorNow()
+        flushCitationRulesIfNeeded()
     }
 
     // MARK: - Workspace navigation
@@ -2137,7 +2160,10 @@ final class AppModel: ObservableObject {
 
     func openNote(id: String, related: Bool = false) {
         if workspace == .note(id) { return }
-        if !related { relatedReturnContext = nil }
+        if !related {
+            relatedReturnContext = nil
+            relatedActiveHitID = nil
+        }
         citationPanelCategory = nil
         recordNavigation(to: .note(id))
         saveEditorNow()
@@ -3124,6 +3150,7 @@ final class AppModel: ObservableObject {
                                        fullSectionMarkdown: fullSectionMarkdown,
                                        materials: materials,
                                        attachments: attachments,
+                                       rulesText: citations.rulesText,
                                        conventions: conventions,
                                        webSources: webSources)
         let notesByID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
@@ -3808,6 +3835,7 @@ final class AppModel: ObservableObject {
             let f1 = OutlineNode(title: L("第一卷 注意力为什么稀缺"), kind: .folder, children: [s1, s2])
             let f2 = OutlineNode(title: L("第二卷 写作的方法"), kind: .folder, children: [s3])
             let citeLabel = L("〔《深度工作》p.87〕")
+            let citeExcerpt1 = L("深度工作是一种在无干扰状态下进行专注职业活动的能力，这种能力正变得越来越稀缺，同时也越来越有价值。")
             let doc1 = sampleRichDoc(
                 title: L("第一章 深度工作的价值"),
                 paragraphs: [
@@ -3817,32 +3845,36 @@ final class AppModel: ObservableObject {
                 quote: L("深度工作是一种在无干扰状态下进行专注职业活动的能力，这种能力正变得越来越稀缺，同时也越来越有价值。"),
                 citationParagraph: [
                     TextRun(text: L("Newport 指出，专注本身就是一种需要训练的稀缺能力。")),
-                    TextRun(text: citeLabel, attrs: InlineAttrs(citation: CitationRef(noteID: "note_sample_1", label: citeLabel))),
+                    TextRun(text: citeLabel, attrs: InlineAttrs(citation: CitationRef(noteID: "note_sample_1", label: citeLabel, excerpt: citeExcerpt1, excerptHash: CitationExcerpt.hash(CitationExcerpt.normalize(citeExcerpt1))))),
                     TextRun(text: L("对写作者来说，保护注意力不只是提高效率，更是在保护观点的密度。")),
                 ]
             )
+            let citeLabel2 = L("〔《娱乐至死》p.42〕")
+            let citeExcerpt2 = L("媒介的形式会塑造我们思考的方式，而不只是承载内容。")
             let doc2 = sampleRichDoc(
                 title: L("第二章 分心之后"),
                 paragraphs: [
                     L("分心不是意志力问题，而是环境设计问题。一个提示音足以打断正在形成的句子，一次“只看一眼”的刷新会带走刚建立起来的论证节奏。"),
                 ],
-                quote: L("媒介的形式会塑造我们思考的方式，而不只是承载内容。"),
+                quote: citeExcerpt2,
                 citationParagraph: [
                     TextRun(text: L("Postman 的提醒在今天依然成立：")),
-                    TextRun(text: L("〔《娱乐至死》p.42〕"), attrs: InlineAttrs(citation: CitationRef(noteID: "note_sample_3", label: L("〔《娱乐至死》p.42〕")))),
+                    TextRun(text: citeLabel2, attrs: InlineAttrs(citation: CitationRef(noteID: "note_sample_3", label: citeLabel2, excerpt: citeExcerpt2, excerptHash: CitationExcerpt.hash(CitationExcerpt.normalize(citeExcerpt2))))),
                     TextRun(text: L("我们选择用什么方式记录和阅读，也在悄悄决定自己能够想多远。")),
                 ]
             )
+            let citeLabel3 = L("〔《金字塔原理》p.18〕")
+            let citeExcerpt3 = L("结论先行，以上统下，归类分组，逻辑递进。")
             let doc3 = sampleRichDoc(
                 title: L("第三章 从笔记到长文"),
                 paragraphs: [
                     L("不少人的笔记里躺着许多漂亮的句子，却从未变成自己的文章。问题往往不在于记得不够，而在于缺少一条把摘录、批注与论证连接起来的路径。"),
                     L("可以先从结论写起，再把支撑结论的材料挂在每个分论点下面。摘录负责提供证据，批注负责说明它与你的关系，正文负责把两者变成连续的推理。"),
                 ],
-                quote: L("结论先行，以上统下，归类分组，逻辑递进。"),
+                quote: citeExcerpt3,
                 citationParagraph: [
                     TextRun(text: L("一条好的长文结构，应当让读者随时知道自己在论证的哪一步。")),
-                    TextRun(text: L("〔《金字塔原理》p.18〕"), attrs: InlineAttrs(citation: CitationRef(noteID: "note_sample_5", label: L("〔《金字塔原理》p.18〕")))),
+                    TextRun(text: citeLabel3, attrs: InlineAttrs(citation: CitationRef(noteID: "note_sample_5", label: citeLabel3, excerpt: citeExcerpt3, excerptHash: CitationExcerpt.hash(CitationExcerpt.normalize(citeExcerpt3))))),
                     TextRun(text: L("这也正是富文本标题与大纲视图存在的意义。")),
                 ]
             )

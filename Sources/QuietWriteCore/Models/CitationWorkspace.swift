@@ -154,6 +154,9 @@ public struct CitationWorkspace: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var atoms: [CitationAtom]
     public var references: [CitationReference]
+    /// 作者用自由文本写下的规则（Markdown 风格，整库通用，随 AI 请求生效）。
+    public var rulesText: String
+    /// 旧版条目式引用规则：只用于读取旧 rules.json 并迁移进 rulesText，不再从界面写入。
     public var rules: [CitationRule]
     public var sources: [SourceWork]
     /// 已把旧式引用升级为新模型的写作项目 id（每个项目只升级一次）。
@@ -162,12 +165,14 @@ public struct CitationWorkspace: Codable, Equatable, Sendable {
     public init(schemaVersion: Int = CitationWorkspace.currentSchemaVersion,
                 atoms: [CitationAtom] = [],
                 references: [CitationReference] = [],
+                rulesText: String = "",
                 rules: [CitationRule] = [],
                 sources: [SourceWork] = [],
                 upgradedProjectIDs: [String] = []) {
         self.schemaVersion = schemaVersion
         self.atoms = atoms
         self.references = references
+        self.rulesText = rulesText
         self.rules = rules
         self.sources = sources
         self.upgradedProjectIDs = upgradedProjectIDs
@@ -231,7 +236,27 @@ public final class CitationStore {
     }
     private struct RulesFile: Codable {
         var schemaVersion: Int = CitationWorkspace.currentSchemaVersion
+        var rulesText: String = ""
         var rules: [CitationRule] = []
+
+        enum CodingKeys: String, CodingKey {
+            case schemaVersion
+            case rulesText
+            case rules
+        }
+
+        init(rulesText: String, rules: [CitationRule]) {
+            self.rulesText = rulesText
+            self.rules = rules
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion)
+                ?? CitationWorkspace.currentSchemaVersion
+            rulesText = try container.decodeIfPresent(String.self, forKey: .rulesText) ?? ""
+            rules = try container.decodeIfPresent([CitationRule].self, forKey: .rules) ?? []
+        }
     }
     private struct SourcesFile: Codable {
         var schemaVersion: Int = CitationWorkspace.currentSchemaVersion
@@ -255,7 +280,15 @@ public final class CitationStore {
 
         if let file = read(AtomsFile.self, at: atomsURL) { workspace.atoms = file.atoms }
         if let file = read(ReferencesFile.self, at: referencesURL) { workspace.references = file.references }
-        if let file = read(RulesFile.self, at: rulesURL) { workspace.rules = file.rules }
+        if let file = read(RulesFile.self, at: rulesURL) {
+            workspace.rulesText = file.rulesText
+            workspace.rules = file.rules
+            // 旧条目式规则一次性并成文本；之后清空文本也不会被重新迁回来。
+            if workspace.rulesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !file.rules.isEmpty {
+                workspace.rulesText = file.rules.map { "- \($0.text)" }.joined(separator: "\n")
+                workspace.rules = []
+            }
+        }
         if let file = read(SourcesFile.self, at: sourcesURL) {
             workspace.sources = file.sources
             workspace.upgradedProjectIDs = file.upgradedProjectIDs
@@ -266,7 +299,7 @@ public final class CitationStore {
     public func save(_ workspace: CitationWorkspace) throws {
         try JSONCoding.write(AtomsFile(atoms: workspace.atoms), to: atomsURL)
         try JSONCoding.write(ReferencesFile(references: workspace.references), to: referencesURL)
-        try JSONCoding.write(RulesFile(rules: workspace.rules), to: rulesURL)
+        try JSONCoding.write(RulesFile(rulesText: workspace.rulesText, rules: workspace.rules), to: rulesURL)
         try JSONCoding.write(SourcesFile(sources: workspace.sources,
                                          upgradedProjectIDs: workspace.upgradedProjectIDs),
                              to: sourcesURL)

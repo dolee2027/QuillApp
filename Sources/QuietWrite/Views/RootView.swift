@@ -1464,6 +1464,24 @@ struct DocumentHeaderBar: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 8)
+            if !isSplitPane, let category = model.citationSuspendedCategory {
+                Button {
+                    model.returnToCitationPanel()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 9, weight: .medium))
+                        Text(LF("返回引用 · %@", category.title))
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundColor(model.theme.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(model.theme.accent.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .help(L("回到刚才的引用面板，保留类别、范围与搜索词"))
+            }
             headerButton("chevron.up", help: L("上一文档"), enabled: model.canStepDocument(in: pane, offset: -1)) {
                 model.stepDocument(in: pane, offset: -1)
             }

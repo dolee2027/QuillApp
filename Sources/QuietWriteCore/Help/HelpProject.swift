@@ -20,7 +20,7 @@ public enum HelpProject {
     public static let workID = "work_help"
     public static let projectID = "proj_help"
     public static let researchProjectID = "res_help"
-    public static let contentVersion = 2
+    public static let contentVersion = 3
 
     static let noteDeepWork = "note_help_deepwork"
     static let noteAmusing = "note_help_amusing"
@@ -118,10 +118,11 @@ public enum HelpProject {
         }
 
         var workspace = builder.workspace
-        workspace.rules = [
-            CitationRule(id: "rule_help_1", text: L("只引用真正读过的资料，不用二手概括冒充原文。"), createdAt: fixedDate),
-            CitationRule(id: "rule_help_2", text: L("书目缺项先列在待补区，核对后再写进来源作品。"), createdAt: fixedDate),
-        ]
+        workspace.rules = []
+        workspace.rulesText = RulePreset.all
+            .filter { $0.id == "general" || $0.id == "citation" }
+            .map(\.text)
+            .joined(separator: "\n\n") + "\n"
         workspace.sources = [
             SourceWork(id: "src_help_deepwork",
                        noteIDs: [noteDeepWork],

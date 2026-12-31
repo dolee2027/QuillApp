@@ -155,17 +155,123 @@ struct CitationPanelTests {
         #expect(model.filteredCandidateAtoms(scope: .project, query: "番茄").map(\.excerpt) == ["番茄工作法。"])
     }
 
-    @Test func rulesAddToggleDelete() {
+    @Test func rulesTextAcceptsPresetsAndCountsLines() {
         let host = makeHost()
         defer { host.cleanup() }
         let model = host.model
-        #expect(model.addCitationRule("   ") == false)
-        #expect(model.addCitationRule("只引已出版资料"))
-        #expect(model.citations.rules.count == 1)
-        let id = model.citations.rules[0].id
-        model.toggleCitationRule(id: id)
-        #expect(model.citations.rules[0].isEnabled == false)
-        model.deleteCitationRule(id: id)
+        model.updateCitationRulesText("## 引用\n- 只引已出版资料")
+        #expect(model.citationRuleLineCount == 1)
+        #expect(model.citationFolderCounts.rules == 1)
+
+        model.insertRulePreset(RulePreset.all[0])
+        #expect(model.citations.rulesText.contains("## 通用"))
+        #expect(model.citations.rulesText.contains("- 只引已出版资料"))
+        #expect(model.citationRuleLineCount == 4)
         #expect(model.citations.rules.isEmpty)
+
+        model.updateCitationRulesText("")
+        #expect(model.citationRuleLineCount == 0)
+        #expect(model.citations.rulesText.isEmpty)
+    }
+
+    private func openTestProject(_ host: TempHost) throws -> (projectID: String, sectionID: String) {
+        let info = try WorkStore.create(in: host.root, name: "测试工程")
+        let packageURL = try #require(info.packageURL)
+        let layout = LibraryLayout(workPackage: packageURL)
+        let store = try ProjectStore.create(in: layout, name: "测试书稿")
+        host.model.openWork(at: packageURL)
+        host.model.openProject(id: store.projectID)
+        let outline = try store.loadOutline()
+        let sid = try #require(OutlineTree.sectionIDs(in: outline).first)
+        return (store.projectID, sid)
+    }
+
+    @Test func rulesTextIsInjectedIntoRequestContext() async {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.updateCitationRulesText("## 引用\n- 只引真正读过的资料")
+        let built = await model.buildRequestContext(action: .chat,
+                                                    userText: "你依据什么规则？",
+                                                    targetRange: NSRange(location: 0, length: 0),
+                                                    attachments: [],
+                                                    includeAutoContext: false)
+        #expect(built.contextMarkdown.contains("### 作者规则（整库通用，长期生效，优先遵守）"))
+        #expect(built.contextMarkdown.contains("- 只引真正读过的资料"))
+    }
+
+    @Test func citationPanelJumpsSuspendAndReturnWithState() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let (_, sid) = try openTestProject(host)
+        model.selectSection(sid)
+        let note = Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。")
+        model.notes = [note]
+        let atom = try #require(model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: sid))
+        let ref = try #require(model.ensureReference(atomID: atom.id))
+        model.sectionDocs[sid] = RichDoc(paragraphs: [
+            Paragraph(id: "p1", runs: [
+                TextRun(text: "正文"),
+                numberedMarker(refID: ref.id, excerpt: "注意力是稀缺资源。"),
+            ]),
+        ])
+        model.openSession(sectionIDs: [sid], selected: sid)
+
+        model.citationPanelScope = .project
+        model.citationPanelQuery = "注意力"
+        model.openCitationPanel(.used)
+        #expect(model.citationPanelCategory == .used)
+        #expect(model.citationPanelOrigin != nil)
+
+        let item = try #require(model.supportUsedCitations.first)
+        model.locateUsedCitation(item)
+        #expect(model.citationPanelCategory == nil)
+        #expect(model.citationSuspendedCategory == .used)
+
+        model.returnToCitationPanel()
+        #expect(model.citationPanelCategory == .used)
+        #expect(model.citationSuspendedCategory == nil)
+        #expect(model.citationPanelScope == .project)
+        #expect(model.citationPanelQuery == "注意力")
+
+        model.closeCitationPanel()
+        #expect(model.citationPanelCategory == nil)
+        #expect(model.workspace == .writing)
+        #expect(model.currentSessionIDs == [sid])
+    }
+
+    @Test func viewingSourceFromPanelCanReturnToPanelAndThenOrigin() throws {
+        let host = makeHost()
+        defer { host.cleanup() }
+        let model = host.model
+        let (_, sid) = try openTestProject(host)
+        model.selectSection(sid)
+        let note = Note(id: "n1", title: "深度工作", body: "注意力是稀缺资源。")
+        model.notes = [note]
+        let atom = try #require(model.ensureAtom(noteID: "n1", excerpt: "注意力是稀缺资源。", sectionID: sid))
+        let ref = try #require(model.ensureReference(atomID: atom.id))
+        model.sectionDocs[sid] = RichDoc(paragraphs: [
+            Paragraph(id: "p1", runs: [
+                TextRun(text: "正文"),
+                numberedMarker(refID: ref.id, excerpt: "注意力是稀缺资源。"),
+            ]),
+        ])
+        model.openSession(sectionIDs: [sid], selected: sid)
+
+        model.openCitationPanel(.used)
+        let item = try #require(model.supportUsedCitations.first)
+        model.openUsedCitationSource(item)
+        #expect(model.citationSuspendedCategory == .used)
+        #expect(model.workspace == .note("n1"))
+
+        model.returnToCitationPanel()
+        #expect(model.citationPanelCategory == .used)
+        #expect(model.workspace == .note("n1"))
+
+        model.closeCitationPanel()
+        #expect(model.citationPanelCategory == nil)
+        #expect(model.workspace == .writing)
+        #expect(model.currentSessionIDs == [sid])
     }
 }

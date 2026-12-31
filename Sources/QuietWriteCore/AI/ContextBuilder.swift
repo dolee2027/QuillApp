@@ -81,6 +81,8 @@ public struct SelectionContext: Equatable, Sendable {
     public var fullSectionMarkdown: String?
     public var materials: [RetrievedSnippet]
     public var attachments: [AIContextAttachment]
+    /// 作者写下的整库通用规则（自由文本，Markdown 风格）。
+    public var rulesText: String
     /// 作者为本作品/本小节明确写下且启用的写作约定。
     public var conventions: [WritingConvention]
     /// 本次请求联网检索到的网络来源（编号按数组顺序对应 [W1]、[W2]…）。
@@ -97,6 +99,7 @@ public struct SelectionContext: Equatable, Sendable {
                 fullSectionMarkdown: String? = nil,
                 materials: [RetrievedSnippet] = [],
                 attachments: [AIContextAttachment] = [],
+                rulesText: String = "",
                 conventions: [WritingConvention] = [],
                 webSources: [WebSource] = []) {
         self.projectName = projectName
@@ -110,6 +113,7 @@ public struct SelectionContext: Equatable, Sendable {
         self.fullSectionMarkdown = fullSectionMarkdown
         self.materials = materials
         self.attachments = attachments
+        self.rulesText = rulesText
         self.conventions = conventions
         self.webSources = webSources
     }
@@ -133,6 +137,9 @@ public struct AIContextAttachment: Equatable, Sendable {
 }
 
 public enum ContextBuilder {
+    /// 注入提示词的作者规则长度上限，防止规则文本挤占正文与资料。
+    public static let maxRulesCharacters = 8000
+
     public static func build(_ context: SelectionContext) -> String {
         var lines: [String] = []
         let pathText: String
@@ -144,6 +151,17 @@ public enum ContextBuilder {
         lines.append(LF("## 当前文档：%@", pathText))
         if !context.sectionSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append(LF("小节摘要：%@", context.sectionSynopsis.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let rules = context.rulesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rules.isEmpty {
+            lines.append("")
+            lines.append(L("### 作者规则（整库通用，长期生效，优先遵守）"))
+            if rules.count > maxRulesCharacters {
+                lines.append(String(rules.prefix(maxRulesCharacters)))
+                lines.append(L("（规则过长，已截断）"))
+            } else {
+                lines.append(rules)
+            }
         }
         let activeConventions = context.conventions.filter { $0.isEnabled }
         if !activeConventions.isEmpty {
