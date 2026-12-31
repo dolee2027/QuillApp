@@ -60,7 +60,10 @@ final class EditorController: NSObject, ObservableObject {
     var onEditImage: ((ImageRef) -> Void)?
     var onAIAction: ((AIAction) -> Void)?
     var onAddSelectionToAI: (() -> Void)?
-    var onInlineCollaborate: (() -> Void)?
+    /// 选区浮签的「相关查询」。未设置时浮签不显示该按钮。
+    var onRelatedQuery: (() -> Void)? {
+        didSet { wireSelectionPrompt() }
+    }
 
     var defaultSectionID: String { currentSectionIDs.first ?? "" }
 
@@ -98,9 +101,10 @@ final class EditorController: NSObject, ObservableObject {
         textView.onContextMenuAddSelectionToAI = { [weak self] in
             self?.onAddSelectionToAI?()
         }
-        textView.onContextMenuInlineCollaborate = { [weak self] in
-            self?.onInlineCollaborate?()
+        textView.onSelectionPromptAddToAI = { [weak self] in
+            self?.onAddSelectionToAI?()
         }
+        wireSelectionPrompt()
         if let merged = pendingMerged {
             let ids = currentSectionIDs
             let settings = pendingSettings ?? currentSettings
@@ -114,6 +118,12 @@ final class EditorController: NSObject, ObservableObject {
         }
         DispatchQueue.main.async { [weak self] in
             self?.makeFirstResponder()
+        }
+    }
+
+    private func wireSelectionPrompt() {
+        textView?.onSelectionPromptRelatedQuery = onRelatedQuery == nil ? nil : { [weak self] in
+            self?.onRelatedQuery?()
         }
     }
 

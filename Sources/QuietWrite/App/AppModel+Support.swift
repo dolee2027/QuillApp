@@ -146,7 +146,6 @@ extension AppModel {
             jumpToSupportLocation(sectionID: sectionID, utf16Location: utf16Location)
             return
         }
-        closeInlineCollaboration(restoreFocus: false)
         if workspace == .writing && currentSessionIDs == [sectionID] {
             activeEditor.jump(toUTF16: utf16Location, length: 0)
             return

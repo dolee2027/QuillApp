@@ -1377,19 +1377,11 @@ struct WritingPane: View {
         }
     }
 
-    /// 主窗格：正文编辑器 + 选区旁的键盘原位协作条（⌘U）。
+    /// 主窗格：正文编辑器。
     private var primaryEditorArea: some View {
-        ZStack(alignment: .topLeading) {
-            EditorView(controller: model.activeEditor, settings: model.settings, theme: model.theme, showsPaper: model.isFocusMode)
-                .id(model.isNoteWorkspace ? "noteEditor" : "writingEditor")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let session = model.inlineSession {
-                GeometryReader { geo in
-                    InlineCollaborationView(session: session, containerSize: geo.size)
-                }
-                .allowsHitTesting(true)
-            }
-        }
+        EditorView(controller: model.activeEditor, settings: model.settings, theme: model.theme, showsPaper: model.isFocusMode)
+            .id(model.isNoteWorkspace ? "noteEditor" : "writingEditor")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// 分屏窗格：独立标题栏 + 独立编辑器，显示另一篇小节。

@@ -697,21 +697,6 @@ struct AIComposerView: View {
             let run: () -> Void
         }
         let defs: [CommandDef] = [
-            CommandDef(token: L("/计划"), symbol: "list.bullet.clipboard", title: L("计划"), subtitle: L("切到计划模式：先列出步骤，再逐步执行")) { [model] in
-                model.setAIMode(.plan)
-                model.composerText = ""
-                focusToken += 1
-            },
-            CommandDef(token: L("/标准"), symbol: "bubble.left.and.text.bubble.right", title: L("标准"), subtitle: L("切到标准模式：自由对话与改写")) { [model] in
-                model.setAIMode(.standard)
-                model.composerText = ""
-                focusToken += 1
-            },
-            CommandDef(token: L("/仅回答"), symbol: AIInteractionMode.answerOnly.symbolName, title: AIInteractionMode.answerOnly.title, subtitle: L("切到仅回答模式：只做问答与核对")) { [model] in
-                model.setAIMode(.answerOnly)
-                model.composerText = ""
-                focusToken += 1
-            },
             CommandDef(token: L("/续写"), symbol: "text.append", title: L("续写"), subtitle: L("紧接光标所在段落继续往下写")) { [model] in
                 model.composerText = ""
                 model.runSelectionAction(.continueWriting)
@@ -1063,7 +1048,7 @@ struct AIComposerView: View {
     private func submit() {
         modeMenuOpen = false
         if voice.isBusy { voice.cancel() }
-        var trimmed = trimmedText
+        let trimmed = trimmedText
         guard !trimmed.isEmpty || model.activeSkill != nil, !model.isStreamingAI else { return }
         if trimmed.hasPrefix("/") {
             let token = trimmed.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).first.map(String.init) ?? trimmed
@@ -1094,30 +1079,6 @@ struct AIComposerView: View {
                 model.runSelectionAction(.verifySource)
                 focusToken += 1
                 return
-            case L("/计划"), "/plan":
-                model.setAIMode(.plan)
-                trimmed = rest
-                if trimmed.isEmpty {
-                    model.composerText = ""
-                    focusToken += 1
-                    return
-                }
-            case L("/标准"), "/standard":
-                model.setAIMode(.standard)
-                trimmed = rest
-                if trimmed.isEmpty {
-                    model.composerText = ""
-                    focusToken += 1
-                    return
-                }
-            case L("/仅回答"), "/answer":
-                model.setAIMode(.answerOnly)
-                trimmed = rest
-                if trimmed.isEmpty {
-                    model.composerText = ""
-                    focusToken += 1
-                    return
-                }
             case L("/文件"):
                 model.composerText = rest
                 focusToken += 1

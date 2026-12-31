@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import AppKit
+import SwiftUI
 import QuietWriteCore
 
 enum TableEditCommand: Equatable {
@@ -64,7 +65,12 @@ final class CompositionTextView: NSTextView {
     var onFocusChange: (() -> Void)?
     var onContextMenuAIAction: ((AIAction) -> Void)?
     var onContextMenuAddSelectionToAI: (() -> Void)?
-    var onContextMenuInlineCollaborate: (() -> Void)?
+    /// 鼠标拖选后浮签上的两个动作。`related` 为 nil 时浮签只显示「添加到对话」。
+    var onSelectionPromptAddToAI: (() -> Void)?
+    var onSelectionPromptRelatedQuery: (() -> Void)?
+
+    private var selectionPromptHost: NSHostingView<SelectionPromptView>?
+    private var isTrackingMouseSelection = false
 
     var isEditorActive: Bool { window?.firstResponder === self }
 
@@ -77,13 +83,17 @@ final class CompositionTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { onFocusChange?() }
+        if ok {
+            dismissSelectionPrompt()
+            onFocusChange?()
+        }
         needsDisplay = true
         return ok
     }
 
     override func setSelectedRange(_ charRange: NSRange) {
         super.setSelectedRange(charRange)
+        if !isTrackingMouseSelection { dismissSelectionPrompt() }
         if focusHighlight != .off || isCurrentLineHighlightEnabled { needsDisplay = true }
     }
 
@@ -91,7 +101,79 @@ final class CompositionTextView: NSTextView {
                                    affinity: NSSelectionAffinity,
                                    stillSelecting stillSelectingFlag: Bool) {
         super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if !isTrackingMouseSelection { dismissSelectionPrompt() }
         if focusHighlight != .off || isCurrentLineHighlightEnabled { needsDisplay = true }
+    }
+
+    // MARK: - Selection prompt (mouse drag only)
+
+    override func mouseDown(with event: NSEvent) {
+        dismissSelectionPrompt()
+        let downPoint = convert(event.locationInWindow, from: nil)
+        var downIndex = characterIndexForInsertion(at: downPoint)
+        isTrackingMouseSelection = true
+        super.mouseDown(with: event)
+        isTrackingMouseSelection = false
+        guard let window,
+              onSelectionPromptAddToAI != nil || onSelectionPromptRelatedQuery != nil else { return }
+        let endPoint = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let moved = hypot(endPoint.x - downPoint.x, endPoint.y - downPoint.y) > 3
+        let range = selectedRange()
+        let length = (string as NSString).length
+        guard moved, range.length > 0, range.location >= 0, range.location + range.length <= length else { return }
+        if downIndex == NSNotFound { downIndex = range.location }
+        let forward = SelectionPromptPlacement.isForward(mouseDownIndex: downIndex, selection: range)
+        DispatchQueue.main.async { [weak self] in
+            self?.showSelectionPrompt(range: range, forward: forward)
+        }
+    }
+
+    private func showSelectionPrompt(range: NSRange, forward: Bool) {
+        guard let lm = layoutManager, let tc = textContainer, let storage = textStorage, storage.length > 0 else { return }
+        let index = forward ? range.location + range.length - 1 : range.location
+        guard index >= 0, index < storage.length else { return }
+        let glyphIndex = lm.glyphIndexForCharacter(at: index)
+        let line = lm.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+        let glyph = lm.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: tc)
+        let origin = textContainerOrigin
+        let lineRect = line.offsetBy(dx: origin.x, dy: origin.y)
+        let glyphRect = glyph.offsetBy(dx: origin.x, dy: origin.y)
+
+        let related: (() -> Void)? = onSelectionPromptRelatedQuery == nil ? nil : { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self)
+            self.dismissSelectionPrompt()
+            self.onSelectionPromptRelatedQuery?()
+        }
+        let prompt = SelectionPromptView(
+            theme: qwTheme,
+            onAddToAI: { [weak self] in
+                guard let self else { return }
+                self.window?.makeFirstResponder(self)
+                self.dismissSelectionPrompt()
+                self.onSelectionPromptAddToAI?()
+            },
+            onRelatedQuery: related
+        )
+        let host = NSHostingView(rootView: prompt)
+        let size = host.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let placement = SelectionPromptPlacement.solve(
+            lineRect: lineRect,
+            glyphRect: glyphRect,
+            containerSize: bounds.size,
+            promptSize: size,
+            forward: forward
+        )
+        host.frame = NSRect(origin: placement.origin, size: size)
+        host.autoresizingMask = []
+        addSubview(host)
+        selectionPromptHost = host
+    }
+
+    func dismissSelectionPrompt() {
+        selectionPromptHost?.removeFromSuperview()
+        selectionPromptHost = nil
     }
 
     /// 光标所在段落的样式，供工具栏显示当前状态。
@@ -127,6 +209,7 @@ final class CompositionTextView: NSTextView {
     }
 
     func configure(settings: AppSettings, theme: AppTheme) {
+        dismissSelectionPrompt()
         qwSettings = settings
         qwTheme = theme
         columnWidth = CGFloat(settings.columnWidth)
@@ -607,13 +690,6 @@ final class CompositionTextView: NSTextView {
         }
 
         // AI 协作：选区入对话框 + 快捷写作动作。
-        let inlineTitle = hasSelection ? L("在选区旁协作") : L("在段落旁协作")
-        let inlineItem = NSMenuItem(title: inlineTitle, action: #selector(qwMenuInlineCollaborate(_:)), keyEquivalent: "u")
-        inlineItem.keyEquivalentModifierMask = .command
-        inlineItem.target = self
-        inlineItem.isEnabled = hasText && onContextMenuInlineCollaborate != nil
-        menu.addItem(inlineItem)
-
         let addTitle = hasSelection ? L("把选区加入 AI 对话框") : L("把当前段落加入 AI 对话框")
         let addItem = NSMenuItem(title: addTitle, action: #selector(qwMenuAddSelectionToAI(_:)), keyEquivalent: "")
         addItem.target = self
@@ -730,11 +806,6 @@ final class CompositionTextView: NSTextView {
         menu.addItem(item)
     }
 
-    @objc private func qwMenuInlineCollaborate(_ sender: NSMenuItem) {
-        window?.makeFirstResponder(self)
-        onContextMenuInlineCollaborate?()
-    }
-
     @objc private func qwMenuAddSelectionToAI(_ sender: NSMenuItem) {
         window?.makeFirstResponder(self)
         onContextMenuAddSelectionToAI?()
@@ -798,20 +869,30 @@ final class CompositionTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 && !hasMarkedText() {
+            if selectionPromptHost != nil {
+                dismissSelectionPrompt()
+                return
+            }
             if onEscape?() == true { return }
         }
-        // ⌘U：在选区（无选区时为当前段落）旁呼出键盘原位协作条，优先于 NSTextView 默认按键绑定。
+        // ⌘U：把选区（无选区时为当前段落）加入 AI 对话框，优先于 NSTextView 默认按键绑定。
         let relevantModifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if !hasMarkedText(),
            relevantModifiers == .command,
            event.charactersIgnoringModifiers?.lowercased() == "u" {
-            onContextMenuInlineCollaborate?()
+            window?.makeFirstResponder(self)
+            dismissSelectionPrompt()
+            onContextMenuAddSelectionToAI?()
             return
         }
         super.keyDown(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if selectionPromptHost != nil {
+            dismissSelectionPrompt()
+            return
+        }
         if !hasMarkedText(), onEscape?() == true { return }
     }
 
