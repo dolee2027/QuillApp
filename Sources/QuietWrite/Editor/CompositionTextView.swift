@@ -65,6 +65,7 @@ final class CompositionTextView: NSTextView {
     var onFocusChange: (() -> Void)?
     var onContextMenuAIAction: ((AIAction) -> Void)?
     var onContextMenuAddSelectionToAI: (() -> Void)?
+    var onContextMenuRelatedQuery: (() -> Void)?
     /// 鼠标拖选后浮签上的两个动作。`related` 为 nil 时浮签只显示「添加到对话」。
     var onSelectionPromptAddToAI: (() -> Void)?
     var onSelectionPromptRelatedQuery: (() -> Void)?
@@ -696,6 +697,11 @@ final class CompositionTextView: NSTextView {
         addItem.isEnabled = hasText && onContextMenuAddSelectionToAI != nil
         menu.addItem(addItem)
 
+        let relatedItem = NSMenuItem(title: L("相关查询"), action: #selector(qwMenuRelatedQuery(_:)), keyEquivalent: "")
+        relatedItem.target = self
+        relatedItem.isEnabled = hasText && onContextMenuRelatedQuery != nil
+        menu.addItem(relatedItem)
+
         let aiRoot = NSMenuItem(title: L("AI 写作"), action: nil, keyEquivalent: "")
         let aiMenu = NSMenu(title: L("AI 写作"))
         for action in [AIAction.improve, .tighten, .expand, .verifySource, .continueWriting] {
@@ -809,6 +815,11 @@ final class CompositionTextView: NSTextView {
     @objc private func qwMenuAddSelectionToAI(_ sender: NSMenuItem) {
         window?.makeFirstResponder(self)
         onContextMenuAddSelectionToAI?()
+    }
+
+    @objc private func qwMenuRelatedQuery(_ sender: NSMenuItem) {
+        window?.makeFirstResponder(self)
+        onContextMenuRelatedQuery?()
     }
 
     @objc private func qwMenuAIAction(_ sender: NSMenuItem) {

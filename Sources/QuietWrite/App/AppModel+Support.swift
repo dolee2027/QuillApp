@@ -183,6 +183,15 @@ extension AppModel {
                            locator: candidate.locator)
     }
 
+    /// 各资料在正文里被引用的次数，作为相关查询的「使用信号」。
+    func citationUsageCounts() -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for item in rawCitations() {
+            counts[item.citation.noteID, default: 0] += 1
+        }
+        return counts
+    }
+
     func supportNoteTitle(for noteID: String) -> String {
         noteForCitation(noteID)?.displayTitle ?? noteID
     }

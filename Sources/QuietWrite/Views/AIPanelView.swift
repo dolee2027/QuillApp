@@ -45,8 +45,11 @@ struct AIPanelView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    if model.messages.isEmpty {
+                    if model.messages.isEmpty && !model.hasRelatedQuery {
                         AIEmptyHint()
+                    }
+                    if model.hasRelatedQuery {
+                        RelatedQuerySection()
                     }
                     if !model.ambientResults.isEmpty {
                         MaterialsSection()
@@ -866,5 +869,234 @@ struct DiffView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(model.theme.fieldBackground.opacity(0.6)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(model.theme.hairline.opacity(0.8), lineWidth: 1))
+    }
+}
+
+// MARK: - Related query
+
+/// AI 栏里的「相关查询」结果区：列出最相关的资料句子，可看原文、引用到正文、留作候选。
+struct RelatedQuerySection: View {
+    @EnvironmentObject var model: AppModel
+    @State private var expanded: Set<Int64> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if model.relatedQueryLoading {
+                HStack(spacing: 7) {
+                    ProgressView().controlSize(.small)
+                    Text(L("正在资料里查找相关句子…"))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+                .padding(.vertical, 6)
+            } else if let notice = model.relatedNotice {
+                Text(notice)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(model.theme.secondaryText)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
+            } else {
+                ForEach(model.relatedResults) { hit in
+                    RelatedHitCard(hit: hit,
+                                   expanded: expanded.contains(hit.id),
+                                   toggleExpanded: { toggle(hit.id) })
+                }
+            }
+            if !model.relatedResults.isEmpty, !model.relatedQueryLoading {
+                Text(L("点分数可展开相关性构成。看原文只临时打开资料并高亮，不改你的正文。"))
+                    .font(.system(size: 10))
+                    .foregroundColor(model.theme.secondaryText.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(model.theme.assistantSurface))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.theme.hairline, lineWidth: 1))
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(model.theme.accent)
+                Text(L("相关查询"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                Spacer(minLength: 6)
+                if model.relatedReturnContext != nil {
+                    Button {
+                        model.returnFromRelatedSource()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 9, weight: .medium))
+                            Text(L("返回正文"))
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundColor(model.theme.accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(model.theme.accent.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("回到离开前的小节、选区与滚动位置"))
+                }
+                Button {
+                    model.clearRelatedQuery()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(model.theme.secondaryText)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("收起相关查询"))
+            }
+            Text(model.relatedQueryText)
+                .font(.custom("STSongti-SC-Regular", size: 11.5))
+                .foregroundColor(model.theme.secondaryText)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func toggle(_ id: Int64) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+        }
+    }
+}
+
+private struct RelatedHitCard: View {
+    @EnvironmentObject var model: AppModel
+    let hit: RetrievedSnippet
+    let expanded: Bool
+    let toggleExpanded: () -> Void
+
+    private var pageText: String {
+        let p = hit.page.trimmingCharacters(in: .whitespacesAndNewlines)
+        return p.isEmpty ? "" : " · p.\(p)"
+    }
+
+    private var hitSentence: String {
+        hit.hitSentence.isEmpty ? hit.text : hit.hitSentence
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(hit.displayBook)
+                    .font(.custom("STSongti-SC-Bold", size: 12.5))
+                    .foregroundColor(model.theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                scoreBadge
+            }
+            Text(hit.displayAuthor + pageText)
+                .font(.system(size: 10.5))
+                .foregroundColor(model.theme.secondaryText)
+                .lineLimit(1)
+            if !hit.contextBefore.isEmpty {
+                Text(hit.contextBefore)
+                    .font(.custom("STSongti-SC-Regular", size: 11.5))
+                    .foregroundColor(model.theme.secondaryText.opacity(0.85))
+                    .lineLimit(1)
+            }
+            HStack(alignment: .top, spacing: 7) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(model.theme.accent.opacity(0.65))
+                    .frame(width: 2.5)
+                Text(hitSentence)
+                    .font(.custom("STSongti-SC-Regular", size: 12.5))
+                    .foregroundColor(model.theme.text.opacity(0.94))
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if !hit.contextAfter.isEmpty {
+                Text(hit.contextAfter)
+                    .font(.custom("STSongti-SC-Regular", size: 11.5))
+                    .foregroundColor(model.theme.secondaryText.opacity(0.85))
+                    .lineLimit(1)
+            }
+            if expanded, let breakdown = hit.breakdown {
+                factorsView(breakdown)
+            }
+            HStack(spacing: 2) {
+                AITextActionButton(title: L("看原文")) {
+                    model.openHitSource(hit)
+                }
+                AITextActionButton(title: L("引用到正文"), disabled: model.currentWork == nil) {
+                    model.citeRelatedHit(hit)
+                }
+                AITextActionButton(title: L("留作候选")) {
+                    model.saveRelatedCandidate(hit)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 1)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(model.theme.editorBackground))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(model.theme.hairline, lineWidth: 1))
+    }
+
+    private var scoreBadge: some View {
+        Button(action: toggleExpanded) {
+            HStack(spacing: 2.5) {
+                Text("\(Int(hit.score.rounded()))")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                if hit.breakdown != nil {
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 7.5, weight: .semibold))
+                }
+            }
+            .foregroundColor(model.theme.accent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(model.theme.accent.opacity(0.11)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L("相关性分数 0–100，点开看构成"))
+    }
+
+    private func factorsView(_ breakdown: RelevanceBreakdown) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(breakdown.factors) { factor in
+                HStack(spacing: 6) {
+                    Text(factor.dimension.title)
+                        .font(.system(size: 10))
+                        .foregroundColor(model.theme.secondaryText)
+                        .frame(width: 52, alignment: .leading)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(model.theme.hairline.opacity(0.45))
+                            Capsule()
+                                .fill(model.theme.accent.opacity(0.7))
+                                .frame(width: max(0, geo.size.width * CGFloat(factor.raw)))
+                        }
+                    }
+                    .frame(height: 4)
+                    Text("\(Int(factor.contribution.rounded()))")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(model.theme.secondaryText)
+                        .frame(width: 22, alignment: .trailing)
+                }
+                .help(factor.dimension.detail)
+            }
+            Text(L("分数由各因子按可用维度归一后合计"))
+                .font(.system(size: 9.5))
+                .foregroundColor(model.theme.secondaryText.opacity(0.75))
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(model.theme.fieldBackground.opacity(0.55)))
     }
 }

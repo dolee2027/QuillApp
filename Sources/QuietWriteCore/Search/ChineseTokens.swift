@@ -49,8 +49,8 @@ public enum ChineseTokens {
         return tokens.joined(separator: " ")
     }
 
-    /// Builds an FTS5 MATCH expression from free text: CJK bigrams and Latin words joined with OR.
-    public static func ftsQuery(_ query: String) -> String {
+    /// CJK bigrams and Latin words joined with OR, as query terms without FTS5 quoting.
+    public static func searchTerms(_ query: String) -> [String] {
         var terms: [String] = []
         var seen = Set<String>()
         func add(_ term: String) {
@@ -91,6 +91,12 @@ public enum ChineseTokens {
         }
         flushLatin()
         flushCJK()
+        return terms
+    }
+
+    /// Builds an FTS5 MATCH expression from free text: CJK bigrams and Latin words joined with OR.
+    public static func ftsQuery(_ query: String) -> String {
+        let terms = searchTerms(query)
         guard !terms.isEmpty else { return "" }
         let quoted = terms.prefix(24).map { term -> String in
             let isCJK = term.unicodeScalars.contains { WordCount.isCJK($0) }

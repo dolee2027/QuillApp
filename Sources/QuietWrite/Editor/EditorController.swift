@@ -49,6 +49,18 @@ final class EditorController: NSObject, ObservableObject {
     private var pendingSettings: AppSettings?
     private var pendingTheme: AppTheme?
     private var pendingJump: Int?
+    /// 工作区切换后要恢复的选区与滚动位置（相关查询「返回正文」）。
+    private var pendingRestore: (selection: NSRange, scroll: CGPoint)?
+    /// 切到资料原文后要高亮的命中句（等编辑器挂上后执行）。
+    private var pendingPhraseHighlight: (phrase: String, near: Int, style: PhraseHighlightStyle)?
+    private var phraseHighlightRange: NSRange?
+
+    enum PhraseHighlightStyle {
+        /// 相关查询的命中句：只做临时底色，不写入正文。
+        case query
+        /// 引用跳转的目标摘录。
+        case citation
+    }
 
     private var pendingVolumeLabels: [String: String] = [:]
     private(set) var volumeLabels: [String: String] = [:]
@@ -115,6 +127,14 @@ final class EditorController: NSObject, ObservableObject {
                 pendingJump = nil
                 jump(toUTF16: pending)
             }
+            if let restore = pendingRestore {
+                pendingRestore = nil
+                applyRestore(selection: restore.selection, scroll: restore.scroll)
+            }
+            if let highlight = pendingPhraseHighlight {
+                pendingPhraseHighlight = nil
+                applyPhraseHighlight(phrase: highlight.phrase, nearUTF16: highlight.near, style: highlight.style)
+            }
         }
         DispatchQueue.main.async { [weak self] in
             self?.makeFirstResponder()
@@ -122,12 +142,15 @@ final class EditorController: NSObject, ObservableObject {
     }
 
     private func wireSelectionPrompt() {
-        textView?.onSelectionPromptRelatedQuery = onRelatedQuery == nil ? nil : { [weak self] in
+        let closure: (() -> Void)? = onRelatedQuery == nil ? nil : { [weak self] in
             self?.onRelatedQuery?()
         }
+        textView?.onSelectionPromptRelatedQuery = closure
+        textView?.onContextMenuRelatedQuery = closure
     }
 
     func detach() {
+        clearPhraseHighlight()
         textView = nil
         editorContainer = nil
         hasLoadedDocument = false
@@ -455,10 +478,93 @@ final class EditorController: NSObject, ObservableObject {
         layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
     }
 
+    // MARK: - Temporary phrase highlight & scroll restore
+
+    /// 当前编辑器滚动位置（内容坐标）。
+    func scrollOffset() -> CGPoint {
+        textView?.enclosingScrollView?.contentView.bounds.origin ?? .zero
+    }
+
+    /// 恢复选区与滚动位置；编辑器尚未挂上时等挂上后再执行。
+    func restore(selection: NSRange, scroll: CGPoint) {
+        guard textView != nil else {
+            pendingRestore = (selection, scroll)
+            return
+        }
+        applyRestore(selection: selection, scroll: scroll)
+    }
+
+    private func applyRestore(selection: NSRange, scroll: CGPoint) {
+        guard let tv = textView else { return }
+        let total = (tv.string as NSString).length
+        let loc = min(max(0, selection.location), total)
+        let len = min(max(0, selection.length), total - loc)
+        tv.setSelectedRange(NSRange(location: loc, length: len))
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let tv = self.textView, let scrollView = tv.enclosingScrollView else { return }
+            let clip = scrollView.contentView
+            let maxY = max(0, (tv.frame.height + tv.textContainerInset.height) - clip.bounds.height)
+            let target = CGPoint(x: scroll.x, y: min(max(0, scroll.y), maxY))
+            clip.scroll(to: target)
+            scrollView.reflectScrolledClipView(clip)
+            self.refreshDerived()
+        }
+    }
+
+    /// 临时高亮一句命中文字（不写入正文），找不到时退回按首个短句查找。
+    func highlightPhrase(_ phrase: String, nearUTF16 location: Int = 0, style: PhraseHighlightStyle = .query) {
+        guard textView != nil else {
+            pendingPhraseHighlight = (phrase, location, style)
+            return
+        }
+        applyPhraseHighlight(phrase: phrase, nearUTF16: location, style: style)
+    }
+
+    func clearPhraseHighlight() {
+        if let range = phraseHighlightRange, let layout = textView?.layoutManager {
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
+        }
+        phraseHighlightRange = nil
+        pendingPhraseHighlight = nil
+    }
+
+    private func applyPhraseHighlight(phrase: String, nearUTF16 location: Int, style: PhraseHighlightStyle) {
+        guard let tv = textView else { return }
+        if let range = phraseHighlightRange, let layout = tv.layoutManager {
+            layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
+        }
+        phraseHighlightRange = nil
+        let ns = tv.string as NSString
+        guard ns.length > 0 else { return }
+        let needle = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return }
+        let start = min(max(0, location), ns.length)
+        var found = ns.range(of: needle, options: [], range: NSRange(location: start, length: ns.length - start))
+        if found.location == NSNotFound {
+            found = ns.range(of: needle, options: [], range: NSRange(location: 0, length: ns.length))
+        }
+        if found.location == NSNotFound {
+            let short = needle.components(separatedBy: CharacterSet(charactersIn: "。！？；!?;")).first(where: { $0.count >= 4 }) ?? String(needle.prefix(24))
+            if !short.isEmpty {
+                found = ns.range(of: short, options: [], range: NSRange(location: 0, length: ns.length))
+            }
+        }
+        guard found.location != NSNotFound, found.length > 0 else { return }
+        phraseHighlightRange = found
+        let alpha: CGFloat = style == .query ? 0.26 : 0.30
+        tv.layoutManager?.addTemporaryAttribute(.backgroundColor,
+                                                value: currentTheme.nsAccent.withAlphaComponent(alpha),
+                                                forCharacterRange: found)
+        tv.scrollRangeToVisible(found)
+        tv.window?.makeFirstResponder(tv)
+        refreshDerived()
+    }
+
     // MARK: - Events from text view
 
     func handleTextChange() {
         guard let tv = textView else { return }
+        clearPhraseHighlight()
         refreshDerived()
         docRevision += 1
         if let merged = currentMerged() {

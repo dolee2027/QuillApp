@@ -190,6 +190,13 @@ final class AppModel: ObservableObject {
     @Published var isStreamingAI = false
     @Published var ambientResults: [RetrievedSnippet] = []
     @Published var materialHintCount = 0
+    // 相关查询：结果在 AI 栏展示，分数由检索实时计算。
+    @Published var relatedQueryText = ""
+    @Published var relatedResults: [RetrievedSnippet] = []
+    @Published var relatedQueryLoading = false
+    @Published var relatedNotice: String? = nil
+    @Published var relatedReturnContext: RelatedReturnContext? = nil
+    var relatedTask: Task<Void, Never>? = nil
     @Published var showMaterialsExpanded = false
     @Published var composerText = ""
     @Published var composerContext: [AIContextItem] = []
@@ -362,6 +369,9 @@ final class AppModel: ObservableObject {
         editor.onAddSelectionToAI = { [weak self] in
             self?.addSelectionToAIComposer()
         }
+        editor.onRelatedQuery = { [weak self] in
+            self?.askRelatedQueryFromSelection()
+        }
 
         noteEditor.onDocumentChanged = { [weak self] merged in
             self?.noteEditorProduced(merged)
@@ -382,6 +392,9 @@ final class AppModel: ObservableObject {
         }
         noteEditor.onAddSelectionToAI = { [weak self] in
             self?.addSelectionToAIComposer()
+        }
+        noteEditor.onRelatedQuery = { [weak self] in
+            self?.askRelatedQueryFromSelection()
         }
 
         splitEditor.onDocumentChanged = { [weak self] merged in
@@ -662,6 +675,8 @@ final class AppModel: ObservableObject {
         projectStore = nil
         currentProject = nil
         support = WritingSupportFile()
+        clearRelatedQuery()
+        relatedReturnContext = nil
         outline = []
         sectionDocs = [:]
         selectedNodeID = nil
@@ -1500,6 +1515,8 @@ final class AppModel: ObservableObject {
     private func openSession(sectionIDs: [String], selected: String?, volumeLabels: [String: String] = [:]) {
         saveEditorNow()
         flushNoteDraftIfNeeded()
+        relatedReturnContext = nil
+        relatedTask?.cancel()
         noteEditor.detach()
         selectedNodeID = selected
         workspace = .writing
@@ -2073,8 +2090,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func openNote(id: String) {
+    func openNote(id: String, related: Bool = false) {
         if workspace == .note(id) { return }
+        if !related { relatedReturnContext = nil }
         recordNavigation(to: .note(id))
         saveEditorNow()
         flushNoteDraftIfNeeded()
@@ -2818,7 +2836,7 @@ final class AppModel: ObservableObject {
         await refreshOllama()
     }
 
-    func searchMaterials(for query: String, limit: Int) async -> [RetrievedSnippet] {
+    func searchMaterials(for query: String, limit: Int, usageByNote: [String: Int]? = nil) async -> [RetrievedSnippet] {
         guard let service = indexService else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -2834,7 +2852,7 @@ final class AppModel: ObservableObject {
             }
         }
         do {
-            return try HybridSearch.search(index: service.index, query: trimmed, queryEmbedding: vector, limit: limit)
+            return try HybridSearch.search(index: service.index, query: trimmed, queryEmbedding: vector, limit: limit, usageByNote: usageByNote)
         } catch {
             return []
         }

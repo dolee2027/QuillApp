@@ -93,12 +93,19 @@ public struct RetrievedSnippet: Identifiable, Equatable, Sendable {
     public var author: String
     public var page: String
     public var text: String
+    /// 相关性总分，0–100。
     public var score: Double
     public var cosine: Double?
     /// 来源段落与原文范围提示（来自索引；可为空）。
     public var paragraphID: String = ""
     public var charStart: Int = 0
     public var charEnd: Int = 0
+    /// 命中句及其前后各一句（从分块文本中切出）。
+    public var hitSentence: String = ""
+    public var contextBefore: String = ""
+    public var contextAfter: String = ""
+    /// 0–100 分的构成；旧调用方合成片段时为 nil。
+    public var breakdown: RelevanceBreakdown? = nil
 
     public init(chunkID: Int64,
                 noteID: String,
@@ -110,7 +117,11 @@ public struct RetrievedSnippet: Identifiable, Equatable, Sendable {
                 cosine: Double? = nil,
                 paragraphID: String = "",
                 charStart: Int = 0,
-                charEnd: Int = 0) {
+                charEnd: Int = 0,
+                hitSentence: String = "",
+                contextBefore: String = "",
+                contextAfter: String = "",
+                breakdown: RelevanceBreakdown? = nil) {
         self.chunkID = chunkID
         self.noteID = noteID
         self.book = book
@@ -122,6 +133,10 @@ public struct RetrievedSnippet: Identifiable, Equatable, Sendable {
         self.paragraphID = paragraphID
         self.charStart = charStart
         self.charEnd = charEnd
+        self.hitSentence = hitSentence
+        self.contextBefore = contextBefore
+        self.contextAfter = contextAfter
+        self.breakdown = breakdown
     }
 
     public var id: Int64 { chunkID }
@@ -152,7 +167,13 @@ public struct RetrievedSnippet: Identifiable, Equatable, Sendable {
 public enum HybridSearch {
     public static let ambientMinCosine: Double = 0.38
 
-    public static func search(index: NotesIndex, query: String, queryEmbedding: [Float]?, limit: Int = 4) throws -> [RetrievedSnippet] {
+    /// 原子级检索：按分块返回最相关的若干条，同一资料可命中多段。每条带 0–100 分与构成。
+    /// - Parameter usageByNote: 资料被引用的次数（来自引用仓）；为 nil 时不计「使用信号」维度。
+    public static func search(index: NotesIndex,
+                              query: String,
+                              queryEmbedding: [Float]?,
+                              limit: Int = 4,
+                              usageByNote: [String: Int]? = nil) throws -> [RetrievedSnippet] {
         let ftsQuery = ChineseTokens.ftsQuery(query)
         let ftsHits = ftsQuery.isEmpty ? [] : try index.ftsSearch(query: ftsQuery, limit: 128)
         var lexicalScores: [Int64: Double] = [:]
@@ -170,39 +191,49 @@ public enum HybridSearch {
         guard !candidateIDs.isEmpty else { return [] }
         let chunks = try index.chunks(ids: candidateIDs)
 
+        let terms = ChineseTokens.searchTerms(query)
         let maxVector = vectorScores.values.max() ?? 0
         let maxLexical = lexicalScores.values.max() ?? 0
         let hasVector = maxVector > 0
         let hasLexical = maxLexical > 0
+        guard hasVector || hasLexical else { return [] }
 
-        var best: [String: RetrievedSnippet] = [:]
+        var results: [RetrievedSnippet] = []
         for chunk in chunks {
-            let v = vectorScores[chunk.id] ?? 0
-            let l = lexicalScores[chunk.id] ?? 0
-            var score = 0.0
-            if hasVector && hasLexical {
-                score = 0.65 * (v / maxVector) + 0.35 * (l / maxLexical)
-            } else if hasVector {
-                score = v / maxVector
-            } else if hasLexical {
-                score = l / maxLexical
+            let semantic: Double? = hasVector ? (vectorScores[chunk.id] ?? 0) / maxVector : nil
+            let keyword: Double? = hasLexical ? (lexicalScores[chunk.id] ?? 0) / maxLexical : nil
+            let proximity: Double? = QueryProximity.score(text: chunk.text, terms: terms)
+            var usage: Double? = nil
+            if let usageByNote {
+                usage = UsageSignal.score(count: usageByNote[chunk.noteID] ?? 0)
             }
-            guard score > 0 else { continue }
-            let snippet = RetrievedSnippet(chunkID: chunk.id,
-                                           noteID: chunk.noteID,
-                                           book: chunk.book,
-                                           author: chunk.author,
-                                           page: chunk.page,
-                                           text: chunk.text,
-                                           score: score,
-                                           cosine: vectorScores[chunk.id],
-                                           paragraphID: chunk.paraID,
-                                           charStart: chunk.charStart,
-                                           charEnd: chunk.charEnd)
-            if let existing = best[chunk.noteID], existing.score >= score { continue }
-            best[chunk.noteID] = snippet
+            let breakdown = RelevanceBreakdown.make(semantic: semantic, keyword: keyword, proximity: proximity, usage: usage)
+            let total = breakdown.total
+            guard total > 0 else { continue }
+            let context = TextSentences.context(in: chunk.text, terms: terms)
+            results.append(RetrievedSnippet(chunkID: chunk.id,
+                                            noteID: chunk.noteID,
+                                            book: chunk.book,
+                                            author: chunk.author,
+                                            page: chunk.page,
+                                            text: chunk.text,
+                                            score: total,
+                                            cosine: vectorScores[chunk.id],
+                                            paragraphID: chunk.paraID,
+                                            charStart: chunk.charStart,
+                                            charEnd: chunk.charEnd,
+                                            hitSentence: context.hit,
+                                            contextBefore: context.before,
+                                            contextAfter: context.after,
+                                            breakdown: breakdown))
         }
-        return best.values.sorted { $0.score > $1.score }.prefix(limit).map { $0 }
+        return results
+            .sorted { lhs, rhs in
+                if abs(lhs.score - rhs.score) > 0.001 { return lhs.score > rhs.score }
+                return lhs.chunkID < rhs.chunkID
+            }
+            .prefix(limit)
+            .map { $0 }
     }
 }
 

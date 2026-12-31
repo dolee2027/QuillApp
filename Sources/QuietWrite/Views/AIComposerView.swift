@@ -722,6 +722,11 @@ struct AIComposerView: View {
                 model.runSelectionAction(.verifySource)
                 focusToken += 1
             },
+            CommandDef(token: L("/相关查询"), symbol: "magnifyingglass", title: L("相关查询"), subtitle: L("用选区或当前段落去资料里找最相关的句子")) { [model] in
+                model.composerText = ""
+                focusToken += 1
+                model.askRelatedQueryFromSelection()
+            },
             CommandDef(token: L("/文件"), symbol: "paperclip", title: L("文件"), subtitle: L("添加文件或图片作为上下文")) { [model] in
                 model.composerText = ""
                 focusToken += 1
@@ -1078,6 +1083,11 @@ struct AIComposerView: View {
                 model.composerText = rest
                 model.runSelectionAction(.verifySource)
                 focusToken += 1
+                return
+            case L("/相关查询"):
+                model.composerText = ""
+                focusToken += 1
+                model.askRelatedQueryFromSelection()
                 return
             case L("/文件"):
                 model.composerText = rest
