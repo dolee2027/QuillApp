@@ -166,27 +166,45 @@ extension AppModel {
             return work
         }
 
+        func register(sourceID: String, refID: String?, number: Int?) {
+            if !sources.contains(where: { $0.id == sourceID }) { return }
+            let entryKey = refID ?? "legacy|\(sourceID)"
+            guard seenEntryKeys.insert(entryKey).inserted else { return }
+            entries.append(BibliographyEntry(id: entryKey, sourceID: sourceID, number: number))
+        }
+
         func register(noteID: String, excerpt: String, refID: String?, number: Int?) {
             guard !noteID.isEmpty else { return }
             let work = source(forNoteID: noteID, excerpt: excerpt)
             if !sources.contains(where: { $0.id == work.id }) {
                 sources.append(work)
             }
-            let entryKey = refID ?? "legacy|\(work.id)"
-            guard seenEntryKeys.insert(entryKey).inserted else { return }
-            entries.append(BibliographyEntry(id: entryKey, sourceID: work.id, number: number))
+            register(sourceID: work.id, refID: refID, number: number)
         }
 
         for doc in docs {
             for item in doc.paragraphs {
                 for run in item.paragraph.runs {
-                    guard let cite = run.attrs?.citation, !cite.isPending, !cite.noteID.isEmpty else { continue }
-                    let excerpt = cite.excerpt ?? ""
-                    if cite.isNumbered, let refID = cite.refID, let number = numbering.number(for: refID) {
-                        register(noteID: cite.noteID, excerpt: excerpt, refID: refID, number: number)
+                    guard let cite = run.attrs?.citation, !cite.isPending else { continue }
+                    let number: Int?
+                    let refID: String?
+                    if cite.isNumbered, let rid = cite.refID, let n = numbering.number(for: rid) {
+                        refID = rid
+                        number = n
                     } else {
                         nextLegacyNumber += 1
-                        register(noteID: cite.noteID, excerpt: excerpt, refID: nil, number: nextLegacyNumber)
+                        refID = nil
+                        number = nextLegacyNumber
+                    }
+                    if cite.noteID.isEmpty {
+                        guard let sourceID = cite.sourceID,
+                              let work = citations.sources.first(where: { $0.id == sourceID }) else { continue }
+                        if !sources.contains(where: { $0.id == work.id }) {
+                            sources.append(work)
+                        }
+                        register(sourceID: work.id, refID: refID, number: number)
+                    } else {
+                        register(noteID: cite.noteID, excerpt: cite.excerpt ?? "", refID: refID, number: number)
                     }
                 }
             }
@@ -490,6 +508,31 @@ extension AppModel {
             return SourceVerificationResult(draft: nil, message: L("模型的回答里没有可识别的书目字段，请手动补全。"))
         }
         return SourceVerificationResult(draft: draft, message: L("已把模型给出的线索填入下方字段，请逐项核对后点「确认采用」。"))
+    }
+
+    /// 把粘贴的一行参考文献（或 ISBN/DOI/自由描述）解析成书目草稿；只预填，不写入引用仓。
+    func parseReferenceLineWithModel(_ line: String) async -> SourceVerificationResult {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return SourceVerificationResult(draft: nil, message: L("请先粘贴一行参考文献或书名。"))
+        }
+        guard let provider = currentChatProvider() else {
+            return SourceVerificationResult(draft: nil, message: L("还没有配置 AI 模型，请手动填写书目信息。"))
+        }
+        let system = L("你是严谨的书目解析助手。把用户粘贴的一行参考文献解析成结构化字段；只依据文本中明确出现的信息，不确定的字段留空，绝不编造。只输出一个 JSON 对象，不要解释。")
+        let user = LF("请解析这条参考文献：「%@」。输出字段：title、authors（字符串数组）、translators（字符串数组）、publisher、year、edition、isbn、doi、kind（book/journal/web/other）、site、url、accessDate。", trimmed)
+        var output = ""
+        do {
+            for try await token in provider.stream(system: system, messages: [ChatMessage(role: .user, content: user)]) {
+                output += token
+            }
+        } catch {
+            return SourceVerificationResult(draft: nil, message: LF("识别失败：%@", error.localizedDescription))
+        }
+        guard let draft = parseModelSourceDraft(output, into: SourceWork(title: trimmed)) else {
+            return SourceVerificationResult(draft: nil, message: L("没有识别出书目字段，请手动填写。"))
+        }
+        return SourceVerificationResult(draft: draft, message: L("已预填识别结果，请逐项核对后点「确认引用」。"))
     }
 
     private func parseModelSourceDraft(_ output: String, into source: SourceWork) -> SourceWork? {

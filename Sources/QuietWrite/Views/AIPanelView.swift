@@ -24,14 +24,39 @@ struct AIPanelView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            AIPanelHeader()
-            HLine()
-            messageList
-            HLine()
-            AIComposerView(editor: model.isNoteWorkspace ? model.noteEditor : model.editor,
-                           voice: model.voiceInput)
-                .id(model.isNoteWorkspace ? "note-composer" : "writing-composer")
+        GeometryReader { geo in
+            let maxHeight = AIComposerMetrics.maxComposerHeight(available: Double(geo.size.height))
+            let composerHeight = AIComposerMetrics.clamp(model.settings.aiComposerHeight,
+                                                         min: AIComposerMetrics.minComposerHeight,
+                                                         max: maxHeight)
+            VStack(spacing: 0) {
+                AIPanelHeader()
+                HLine()
+                messageList
+                HorizontalResizableDivider(
+                    height: composerHeight,
+                    onResize: { value, persist in
+                        model.setAIComposerHeight(
+                            AIComposerMetrics.clamp(value,
+                                                    min: AIComposerMetrics.minComposerHeight,
+                                                    max: maxHeight),
+                            persist: persist)
+                    },
+                    onReset: {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            model.setAIComposerHeight(AIComposerMetrics.defaultComposerHeight, persist: true)
+                        }
+                    }
+                )
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    AIComposerView(editor: model.isNoteWorkspace ? model.noteEditor : model.editor,
+                                   voice: model.voiceInput)
+                        .id(model.isNoteWorkspace ? "note-composer" : "writing-composer")
+                }
+                .frame(height: composerHeight)
+                .zIndex(1)
+            }
         }
         .background(model.theme.sidebarBackground)
         .onAppear {
@@ -269,8 +294,8 @@ struct AIEmptyHint: View {
     }
 
     private let starters: [Starter] = [
-        Starter(id: "tighten", symbol: "wand.and.stars", title: L("把这段改得更凝练"), prompt: L("请把当前段落改得更凝练、更有节奏。")),
-        Starter(id: "outline", symbol: "list.bullet.indent", title: L("梳理这一节的思路"), prompt: L("请帮我梳理这一节的思路与结构：要点、顺序与可以展开的地方。")),
+        Starter(id: "tighten", symbol: "wand.and.stars", title: L("把这段改得更凝练"), prompt: L("请把我加入上下文的段落改得更凝练、更有节奏。")),
+        Starter(id: "outline", symbol: "list.bullet.indent", title: L("梳理这一节的思路"), prompt: L("请帮我梳理加入上下文的这一节的思路与结构：要点、顺序与可以展开的地方。")),
         Starter(id: "materials", symbol: "books.vertical", title: L("从我的资料里找材料"), prompt: L("请从我的资料里找出与当前小节相关的材料，并说明可以怎样引用。")),
     ]
 
@@ -285,7 +310,7 @@ struct AIEmptyHint: View {
                         .font(.custom("STSongti-SC-Bold", size: 15.5))
                         .foregroundColor(model.theme.text)
                 }
-                Text(L("选中正文后可以点下方快捷动作，也可以直接提问。右侧资料与大纲可以右键或拖进输入框，作为这次对话的上下文。"))
+                Text(L("输入区默认不带上下文；需要时点 + 或按 ⌘U 添加当前选区、段落或小节，也可以把右侧资料与大纲右键或拖进输入框，作为这次对话的上下文。"))
                     .font(.system(size: 12))
                     .foregroundColor(model.theme.secondaryText)
                     .lineSpacing(3)

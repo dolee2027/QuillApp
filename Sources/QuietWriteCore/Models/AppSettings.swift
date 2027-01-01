@@ -180,7 +180,7 @@ public enum AIInteractionMode: String, Codable, CaseIterable, Sendable {
         switch self {
         case .standard: return L("自由对话与改写，可一键插入正文")
         case .plan: return L("先列出步骤，再逐步执行")
-        case .answerOnly: return L("只回答问题，不带自动选区上下文")
+        case .answerOnly: return L("只回答问题，不生成改写建议或计划")
         }
     }
 
@@ -188,7 +188,7 @@ public enum AIInteractionMode: String, Codable, CaseIterable, Sendable {
         switch self {
         case .standard: return L("标准模式：自由对话与改写")
         case .plan: return L("计划模式：先列出步骤，再一步步执行")
-        case .answerOnly: return L("仅回答模式：只回答问题，不改写正文，也不自动附带选区")
+        case .answerOnly: return L("仅回答模式：只回答问题，不改写正文，也不生成计划")
         }
     }
 }
@@ -333,6 +333,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// 可拖动面板宽度（默认值与 UIAssets 常量一致）。
     public var sidebarWidth: Double = 248
     public var aiPanelWidth: Double = 356
+    /// AI 输入区高度（拖动输入区上边缘调整，双击恢复默认）。
+    public var aiComposerHeight: Double = 176
     /// 上次导出目录，供 NSSavePanel 记忆位置。
     public var lastExportDirectory: String? = nil
     /// Markdown 投影（单向只读镜像，供 Git / 外部阅读 / 格式兜底）。
@@ -410,6 +412,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         recentWorkPaths = try c.decodeIfPresent([String].self, forKey: .recentWorkPaths) ?? []
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 248
         aiPanelWidth = try c.decodeIfPresent(Double.self, forKey: .aiPanelWidth) ?? 356
+        aiComposerHeight = try c.decodeIfPresent(Double.self, forKey: .aiComposerHeight) ?? 176
         lastExportDirectory = try c.decodeIfPresent(String.self, forKey: .lastExportDirectory)
         projection = try c.decodeIfPresent(ProjectionSettings.self, forKey: .projection) ?? ProjectionSettings()
     }

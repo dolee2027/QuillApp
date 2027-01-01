@@ -70,6 +70,8 @@ public enum CitationStatus: String, Equatable, Sendable {
     case legacy
     /// 待补出处占位。
     case pending
+    /// 手边文献直引：出处是引用仓里的书目条目，没有对应资料笔记。
+    case bibliographic
 }
 
 public struct ResolvedCitation: Equatable, Sendable {
@@ -128,6 +130,9 @@ public enum CitationResolver {
     public static func resolve(_ citation: CitationRef, note: Note?) -> ResolvedCitation {
         if citation.isPending {
             return ResolvedCitation(status: .pending)
+        }
+        if let sourceID = citation.sourceID, !sourceID.isEmpty, note == nil {
+            return ResolvedCitation(status: .bibliographic, excerpt: citation.excerpt)
         }
         guard let note else {
             return ResolvedCitation(status: .missingNote, excerpt: citation.excerpt)

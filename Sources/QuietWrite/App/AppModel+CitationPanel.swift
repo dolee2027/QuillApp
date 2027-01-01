@@ -120,6 +120,7 @@ extension AppModel {
     var candidateAtomsInWarehouse: [CitationAtom] {
         let used = usedReferenceIDsInDocuments()
         return citations.atoms
+            .filter { $0.sourceID == nil || $0.sourceID?.isEmpty == true }
             .filter { !isAtomUsed($0.id, usedRefs: used) }
             .sorted { $0.createdAt > $1.createdAt }
     }
@@ -427,7 +428,7 @@ extension AppModel {
             return item.excerpt.lowercased().contains(needle)
                 || item.label.lowercased().contains(needle)
                 || item.sectionTitle.lowercased().contains(needle)
-                || supportNoteTitle(for: item.citation.noteID).lowercased().contains(needle)
+                || citationDisplayTitle(for: item.citation).lowercased().contains(needle)
         }
     }
 
@@ -439,7 +440,7 @@ extension AppModel {
             return item.excerpt.lowercased().contains(needle)
                 || item.label.lowercased().contains(needle)
                 || item.sectionTitle.lowercased().contains(needle)
-                || supportNoteTitle(for: item.citation.noteID).lowercased().contains(needle)
+                || citationDisplayTitle(for: item.citation).lowercased().contains(needle)
         }
     }
 

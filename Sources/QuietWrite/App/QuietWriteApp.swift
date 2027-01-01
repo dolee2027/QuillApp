@@ -254,6 +254,10 @@ struct QuietWriteCommands: Commands {
             }
             .keyboardShortcut("c", modifiers: [.command, .option])
             .disabled(!model.settings.enableCitation || model.currentProject == nil)
+            Button(L("引用手边文献…")) {
+                model.openExternalCitationSheet()
+            }
+            .disabled(!model.settings.enableCitation || !model.canEditWritingDocument)
             Button(L("插入待补出处")) {
                 model.insertPendingSourceMarker()
             }

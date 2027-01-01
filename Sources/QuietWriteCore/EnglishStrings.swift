@@ -145,9 +145,9 @@ public enum EnglishStrings {
         "仅回答请求": "Answer-Only Request",
         "自由对话与改写，可一键插入正文": "Free conversation and rewriting, with one-click insert",
         "先列出步骤，再逐步执行": "List steps first, then execute them one by one",
-        "只回答问题，不带自动选区上下文": "Answers questions only, without automatic selection context",
-        "仅回答模式：只回答问题，不改写正文，也不自动附带选区":
-            "Answer Only mode: answers questions without rewriting your text or automatically attaching the selection",
+        "只回答问题，不生成改写建议或计划": "Answers questions without generating rewrite suggestions or plans",
+        "仅回答模式：只回答问题，不改写正文，也不生成计划":
+            "Answer Only mode: answers questions without rewriting your text or generating plans",
         "切到仅回答模式：只做问答与核对": "Switch to Answer Only mode: Q&A and fact-checking only",
         "只问问题、核对资料或让我解释…（@ 提及 · / 命令）":
             "Ask a question, check sources, or request an explanation… (@ mention · / command)",
@@ -198,10 +198,10 @@ public enum EnglishStrings {
         "资料栏里的资料与文件夹可以右键「作为上下文发给 AI」，或直接拖入 AI 输入框，成为这次对话的上下文。":
             "Right-click a note or folder in Research and choose \"Send to AI as Context\", or drag it straight into the AI composer.",
         "AI 写作副驾驶": "AI Writing Copilot",
-        "右侧 AI 栏底部是一个完整的写作输入区：自动附带当前选区、段落与小节作为上下文；点 + 打开菜单，可在「@ 添加上下文」里添加当前选区、当前小节、文件或图片与剪贴板内容，在「技能」里搜索并使用技能（如「整理读书摘录」：修正错字、接上断句、清理多余符号并按条目排版，只整理不续写），也可新建或导入外部技能；输入 @ 可提及资料与大纲，输入 / 可调用续写、改进、精简、扩写、查出处等命令。":
-            "The composer at the bottom of the AI panel automatically includes the current selection, paragraph, and section as context. Click + to open the menu: use \"@ Add Context\" to add the current selection, current section, files or images, and clipboard content, or use \"Skill\" to search and run skills (such as Organize Reading Excerpts, which fixes typos, rejoins broken sentences, removes extra symbols, and formats bullet entries without continuing the text); you can also create skills or import external skill files. Type @ to mention notes and outline items, or / for commands such as continue, improve, tighten, expand, and verify sources.",
-        "底部可切换「标准 / 计划 / 仅回答」模式与已配置的模型，也可点击麦克风进行语音输入。标准模式会参考当前选区与段落；仅回答模式只做问答与核对，不自动附带选区、也不提示插入正文；计划模式会先生成可勾选的步骤，由你确认后逐步执行。AI 不会自动改动正文，所有插入与替换都可 ⌘Z 撤销。":
-            "Choose Standard, Plan, or Answer Only mode and pick any configured model at the bottom, or tap the microphone for voice input. Standard mode uses the current selection and paragraph as context; Answer Only mode answers questions and checks sources without automatically attaching the selection or offering to insert text; Plan mode first drafts checkable steps and runs them only after you approve. AI never edits your manuscript silently, and every insertion or replacement can be undone with ⌘Z.",
+        "右侧 AI 栏底部是一个完整的写作输入区：默认不带上下文，需要时点 + 或按 ⌘U 添加当前选区、段落或小节，也可添加文件、图片与剪贴板内容；在「技能」里可搜索并使用技能（如「整理读书摘录」：修正错字、接上断句、清理多余符号并按条目排版，只整理不续写），也可新建或导入外部技能；输入 @ 可提及资料与大纲，输入 / 可调用续写、改进、精简、扩写、查出处等命令。输入区上边缘可上下拖动调整高度，双击恢复默认。":
+            "The composer at the bottom of the AI panel starts with no context attached. Click + or press ⌘U to add the current selection, paragraph, or section, along with files, images, or clipboard content. Use \"Skill\" to search and run skills (such as Organize Reading Excerpts, which fixes typos, rejoins broken sentences, removes extra symbols, and formats bullet entries without continuing the text), or create and import your own skills. Type @ to mention notes and outline items, or / for commands such as continue, improve, tighten, expand, and verify sources. Drag the top edge of the composer to resize it; double-click to reset.",
+        "底部可切换「标准 / 计划 / 仅回答」模式与已配置的模型，也可点击麦克风进行语音输入。标准模式用于自由对话与改写；仅回答模式只做问答与核对，不提示插入正文；计划模式会先生成可勾选的步骤，由你确认后逐步执行。AI 不会自动改动正文，所有插入与替换都可 ⌘Z 撤销。":
+            "Choose Standard, Plan, or Answer Only mode and pick any configured model at the bottom, or tap the microphone for voice input. Standard mode is for free conversation and rewriting; Answer Only mode answers questions and checks sources without offering to insert text; Plan mode first drafts checkable steps and runs them only after you approve. AI never edits your manuscript silently, and every insertion or replacement can be undone with ⌘Z.",
         "设置 →「语言」可切换简体中文与 English，界面与 AI 回复会同步切换。":
             "Settings → Language switches between Simplified Chinese and English for both the interface and AI replies.",
         "导出、打印与快照": "Export, Print & Snapshots",
@@ -385,6 +385,85 @@ public enum EnglishStrings {
             "Line spacing is a multiple of the font's single line height (like Word); paragraph spacing is a multiple of the font size — 0–0.4 with first-line indent, 0.75–1.0 without.",
         "中文段落首行缩进两字；关闭后建议把段间距调大。":
             "Indent the first line of Chinese paragraphs by two characters; when off, increase paragraph spacing.",
+
+        // 顶部状态胶囊
+        "保存异常": "Save Issue",
+        "状态与快捷入口": "Status & Quick Actions",
+        "关闭状态面板": "Close Status Panel",
+        "AI 生成中…": "AI Writing…",
+        "正在重建索引…": "Rebuilding Index…",
+        "正在检索资料…": "Searching Notes…",
+        "引用面板": "Citation Panel",
+        "%d 已选用": "%d used",
+        "收起": "Collapse",
+        "展开": "Expand",
+        "退出专注": "Exit Focus",
+        "历史 %d": "History %d",
+        "%d 份": "%d saved",
+        "本节目标 %d 字": "Section Goal: %d words",
+        "%d%%": "%d%%",
+
+        // 手边文献直引
+        "引用手边文献…": "Cite External Source…",
+        "引用手边文献": "Cite External Source",
+        "手边文献": "External Source",
+        "手边文献出处": "External Source Details",
+        "不用先写进资料，直接录入书名与页码引用": "Enter the book details and page directly, without creating a research note first",
+        "手边有书、网页或纸质材料时，直接录出处并插入编号，不用先写进资料。":
+            "Quoting from a book, webpage, or print source? Enter its details and insert a citation without creating a research note first.",
+        "原句或摘录（选填）": "Quoted Passage (optional)",
+        "可留空：只引书目（如「参见[3]」）时不需要原句。":
+            "Leave empty for a bibliographic-only citation such as \"see [3]\".",
+        "页码 / 章节（选填）": "Page / Section (optional)",
+        "如 42": "e.g. 42",
+        "类型": "Type",
+        "书目信息": "Bibliographic Details",
+        "书名 / 题名 *": "Book / Title *",
+        "如 娱乐至死": "e.g. Amusing Ourselves to Death",
+        "作者（逗号分隔）": "Authors (comma-separated)",
+        "如 尼尔·波兹曼": "e.g. Neil Postman",
+        "出版社": "Publisher",
+        "如 中信出版社": "e.g. CITIC Press",
+        "年份": "Year",
+        "如 2015": "e.g. 2015",
+        "ISBN": "ISBN",
+        "DOI": "DOI",
+        "同时存为资料笔记（可选）": "Also save as a research note (optional)",
+        "方便以后做相关查询、喂给 AI；不勾选也不会影响引用与参考文献。":
+            "Useful for related queries and AI context; the citation and bibliography work either way.",
+        "出处保存在工程引用仓，正文里的编号随文字一起移动、复制、粘贴，不需要先建资料也不会丢。":
+            "The source is saved in the project citation store. The number travels with the text when moved, copied, or pasted — no research note required.",
+        "粘贴一行参考文献，自动识别字段": "Paste a reference line to fill in the fields",
+        "如 尼尔·波兹曼. 娱乐至死[M]. 中信出版社, 2015.":
+            "e.g. Postman, N. Amusing Ourselves to Death. CITIC Press, 2015.",
+        "AI 识别": "Parse with AI",
+        "识别中…": "Parsing…",
+        "请先粘贴一行参考文献或书名。": "Paste a reference line or a book title first.",
+        "还没有配置 AI 模型，请手动填写书目信息。": "No AI model is configured; please fill in the details manually.",
+        "请解析这条参考文献：「%@」。输出字段：title、authors（字符串数组）、translators（字符串数组）、publisher、year、edition、isbn、doi、kind（book/journal/web/other）、site、url、accessDate。":
+            "Parse this reference: \"%@\". Output fields: title, authors (string array), translators (string array), publisher, year, edition, isbn, doi, kind (book/journal/web/other), site, url, accessDate.",
+        "没有识别出书目字段，请手动填写。": "No bibliographic fields were recognized; please fill them in manually.",
+        "已预填识别结果，请逐项核对后点「确认引用」。": "Fields are pre-filled — review them and click \"Cite\".",
+        "确认引用": "Cite",
+        "请至少填写书名或题名。": "Please enter at least a book or title.",
+        "已引用《%@》，并把摘录存进资料库。": "Cited \"%@\" and saved the excerpt to your research notes.",
+        "已引用《%@》，出处保存在工程引用仓里。": "Cited \"%@\"; the source is saved in the project citation store.",
+        "存为资料笔记失败：%@": "Failed to save as a research note: %@",
+        "引用摘录": "Quoted Passage",
+        "（书目级引用，未录入原句）": "(Bibliographic citation, no passage recorded)",
+        "找不到这条来源作品，正文编号仍保留。": "Source not found; the citation number in the text is kept.",
+        "存为资料笔记": "Save as Research Note",
+        "第 %@ 页": "p. %@",
+        "编辑书目": "Edit Details",
+
+        // AI 输入区默认上下文与高度拖动
+        "输入区默认不带上下文；需要时点 + 或按 ⌘U 添加当前选区、段落或小节，也可以把右侧资料与大纲右键或拖进输入框，作为这次对话的上下文。":
+            "The composer starts with no context attached. Click + or press ⌘U to add the current selection, paragraph, or section; you can also right-click or drag notes and outline items from the right into the composer for this conversation.",
+        "请把我加入上下文的段落改得更凝练、更有节奏。":
+            "Please make the paragraph I added as context tighter and more rhythmic.",
+        "请帮我梳理加入上下文的这一节的思路与结构：要点、顺序与可以展开的地方。":
+            "Please outline the structure of the section I added as context: key points, order, and places to expand.",
+        "拖动调整输入区高度，双击恢复默认": "Drag to resize the composer; double-click to reset",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

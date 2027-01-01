@@ -263,7 +263,7 @@ extension AppModel {
 
     // MARK: - Numbered citation jump
 
-    /// 点击正文里的 `[n]`：跳到资料里的命中句；来源缺失或改动时如实提示并保留快照。
+    /// 点击正文里的 `[n]`：跳到资料里的命中句；手边文献直引则打开出处卡片；来源缺失或改动时如实提示并保留快照。
     func openNumberedCitation(refID: String) {
         guard let reference = citations.reference(id: refID) else {
             setStatus(L("这条引用已不在引用仓里，正文编号仍保留。"))
@@ -271,6 +271,15 @@ extension AppModel {
         }
         guard let atom = citations.atom(id: reference.atomID) else {
             setStatus(L("这条引用的来源片段已丢失，正文编号仍保留。"))
+            return
+        }
+        if let sourceID = atom.sourceID, !sourceID.isEmpty, atom.noteID.isEmpty {
+            externalCitationDetail = ExternalCitationDetail(
+                atomID: atom.id,
+                sourceID: sourceID,
+                excerpt: atom.excerpt,
+                page: atom.locator?.page ?? ""
+            )
             return
         }
         let excerpt = atom.excerpt
@@ -288,6 +297,248 @@ extension AppModel {
             }
         } else {
             setStatus(LF("来源已改动，未找到原摘录：「%@」，已打开资料。", excerpt))
+        }
+    }
+
+    // MARK: - 手边文献直引（不依赖资料笔记）
+
+    /// 点击手边文献 `[n]` 时展示的出处卡片。
+    struct ExternalCitationDetail: Identifiable, Equatable {
+        let atomID: String
+        let sourceID: String
+        let excerpt: String
+        let page: String
+        var id: String { atomID }
+    }
+
+    func openExternalCitationSheet() {
+        guard settings.enableCitation else {
+            setStatus(L("引用已关闭，可在左侧栏底部重新打开。"))
+            return
+        }
+        guard canEditWritingDocument else {
+            setStatus(L("请先打开一节正文或一条资料，再添加出处。"))
+            return
+        }
+        externalCitationSheetVisible = true
+    }
+
+    func dismissExternalCitationSheet() {
+        externalCitationSheetVisible = false
+    }
+
+    /// 按来源作品 id 显示书名（手边文献直引用）。
+    func externalCitationSourceTitle(_ sourceID: String) -> String {
+        citations.sources.first(where: { $0.id == sourceID })?.title ?? ""
+    }
+
+    /// 面板与列表里显示一条引用的来源名；手边文献直接显示书名与页码。
+    func citationDisplayTitle(for citation: CitationRef) -> String {
+        if let sourceID = citation.sourceID, !sourceID.isEmpty {
+            let title = externalCitationSourceTitle(sourceID)
+            let page = citation.locator?.page ?? ""
+            let base = title.isEmpty ? L("手边文献") : "《\(title)》"
+            return page.isEmpty ? base : "\(base) · \(LF("第 %@ 页", page))"
+        }
+        return citationTitle(for: citation.noteID)
+    }
+
+    /// 面板里按原子显示来源名；手边文献直引显示书名与页码。
+    func citationDisplayTitle(for atom: CitationAtom) -> String {
+        if let sourceID = atom.sourceID, !sourceID.isEmpty, atom.noteID.isEmpty {
+            let title = externalCitationSourceTitle(sourceID)
+            let page = atom.locator?.page ?? ""
+            let base = title.isEmpty ? L("手边文献") : "《\(title)》"
+            return page.isEmpty ? base : "\(base) · \(LF("第 %@ 页", page))"
+        }
+        return citationTitle(for: atom.noteID)
+    }
+
+    /// 一步录入手边文献：保存来源作品与摘录到工程引用仓，在当前光标/选区末尾落 `[n]`。
+    /// 不建资料笔记也能长期保存；正文富文本只带 `refID` + `sourceID`，随文字移动、复制、粘贴都不会丢。
+    @discardableResult
+    func confirmExternalCitation(
+        excerpt: String,
+        page: String,
+        title: String,
+        authors: [String],
+        publisher: String,
+        year: String,
+        isbn: String,
+        doi: String,
+        kind: SourceWork.Kind,
+        alsoSaveAsNote: Bool
+    ) -> Bool {
+        guard canEditWritingDocument else {
+            setStatus(L("请先打开一节正文或一条资料，再添加出处。"))
+            return false
+        }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else {
+            setStatus(L("请至少填写书名或题名。"))
+            return false
+        }
+        let cleanExcerpt = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPage = page.trimmingCharacters(in: .whitespacesAndNewlines)
+        let made = CitationExcerpt.make(from: cleanExcerpt)
+        let locator = cleanPage.isEmpty ? nil : CitationLocator(page: cleanPage)
+
+        let source = findOrMergeSource(
+            title: cleanTitle,
+            authors: authors,
+            publisher: publisher,
+            year: year,
+            isbn: isbn,
+            doi: doi,
+            kind: kind
+        )
+        let hash = made?.hash ?? CitationExcerpt.hash("")
+        let atom: CitationAtom
+        if let existing = citations.atoms.first(where: {
+            $0.sourceID == source.id && $0.noteID.isEmpty && $0.excerptHash == hash && $0.locator?.page == cleanPage
+        }) {
+            atom = existing
+        } else {
+            atom = CitationAtom(noteID: "",
+                                excerpt: made?.excerpt ?? "",
+                                excerptHash: hash,
+                                locator: locator,
+                                sourceID: source.id)
+            updateCitations { $0.atoms.append(atom) }
+        }
+        guard let reference = ensureReference(atomID: atom.id) else { return false }
+        let citation = CitationRef(noteID: "",
+                                   label: "[0]",
+                                   excerpt: made?.excerpt,
+                                   excerptHash: made?.hash,
+                                   locator: locator,
+                                   refID: reference.id,
+                                   sourceID: source.id)
+        let controller = activeEditor
+        guard let tv = controller.textView else { return false }
+        let length = tv.string.utf16.count
+        let end = min(max(0, tv.selectedRange().location + tv.selectedRange().length), length)
+        controller.jump(toUTF16: end)
+        guard controller.insertCitation(citation) else { return false }
+        if let merged = controller.currentMerged() {
+            controller.applyCitationNumbers(CitationProjection.numbering(in: merged))
+        }
+        externalCitationSheetVisible = false
+        if alsoSaveAsNote, let made {
+            _ = saveExternalCitationAsNote(sourceID: source.id, excerpt: made.excerpt)
+            setStatus(LF("已引用《%@》，并把摘录存进资料库。", cleanTitle))
+        } else {
+            setStatus(LF("已引用《%@》，出处保存在工程引用仓里。", cleanTitle))
+        }
+        return true
+    }
+
+    /// 按 ISBN / DOI /「书名 + 第一作者」查重，避免同一本书在资料引用与手边文献里分裂成两条。
+    private func findOrMergeSource(
+        title: String,
+        authors: [String],
+        publisher: String,
+        year: String,
+        isbn: String,
+        doi: String,
+        kind: SourceWork.Kind
+    ) -> SourceWork {
+        let keyTitle = CitationExcerpt.normalize(title).lowercased()
+        let firstAuthor = authors.first ?? ""
+        var mergedID: String? = nil
+        if let existing = citations.sources.first(where: { s in
+            if !isbn.isEmpty, !s.isbn.isEmpty, s.isbn == isbn { return true }
+            if !doi.isEmpty, !s.doi.isEmpty, s.doi.lowercased() == doi.lowercased() { return true }
+            if !keyTitle.isEmpty, !s.title.isEmpty,
+               CitationExcerpt.normalize(s.title).lowercased() == keyTitle,
+               (s.authors.first ?? "") == firstAuthor { return true }
+            return false
+        }) {
+            mergedID = existing.id
+            var updated = existing
+            if updated.title.isEmpty { updated.title = title }
+            if updated.authors.isEmpty { updated.authors = authors }
+            if updated.publisher.isEmpty { updated.publisher = publisher }
+            if updated.year.isEmpty { updated.year = year }
+            if updated.isbn.isEmpty { updated.isbn = isbn }
+            if updated.doi.isEmpty { updated.doi = doi }
+            updated.confirmed = true
+            updateCitations { ws in
+                if let idx = ws.sources.firstIndex(where: { $0.id == existing.id }) {
+                    ws.sources[idx] = updated
+                }
+            }
+            return updated
+        }
+        let work = SourceWork(id: IDGen.new("src"),
+                              noteIDs: [],
+                              title: title,
+                              authors: authors,
+                              publisher: publisher,
+                              year: year,
+                              isbn: isbn,
+                              doi: doi,
+                              kind: kind,
+                              confirmed: true,
+                              clues: [title])
+        updateCitations { $0.sources.append(work) }
+        return work
+    }
+
+    /// 补录或修正手边文献的书目信息；只改引用仓，正文编号不受影响。
+    func updateExternalCitationSource(
+        id: String,
+        title: String,
+        authors: [String],
+        publisher: String,
+        year: String,
+        isbn: String,
+        doi: String
+    ) {
+        updateCitations { ws in
+            guard let idx = ws.sources.firstIndex(where: { $0.id == id }) else { return }
+            ws.sources[idx].title = title
+            ws.sources[idx].authors = authors
+            ws.sources[idx].publisher = publisher
+            ws.sources[idx].year = year
+            ws.sources[idx].isbn = isbn
+            ws.sources[idx].doi = doi
+            ws.sources[idx].confirmed = true
+        }
+    }
+
+    /// 把手边文献的摘录另存为资料笔记（可选）；正文里的 `[n]` 与编号不受影响。
+    @discardableResult
+    func saveExternalCitationAsNote(sourceID: String, excerpt: String) -> String? {
+        guard let source = citations.sources.first(where: { $0.id == sourceID }) else { return nil }
+        let clean = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, currentWork != nil else { return nil }
+        flushNoteDraftIfNeeded()
+        if currentResearchID.isEmpty || !researchProjects.contains(where: { $0.id == currentResearchID }) {
+            currentResearchID = researchProjects.first?.id ?? ""
+        }
+        guard !currentResearchID.isEmpty else {
+            setStatus(L("请先打开或新建一个工程"))
+            return nil
+        }
+        let doc = RichDoc.fromPlainText(clean)
+        var note = Note(project: currentResearchID, folder: L("读书笔记"), doc: doc)
+        note.title = source.title
+        do {
+            _ = try researchStore.saveRichDoc(doc, id: note.id, project: note.project, folder: note.folder)
+            let saved = try researchStore.save(note)
+            notes.insert(saved, at: 0)
+            updateCitations { ws in
+                if let idx = ws.sources.firstIndex(where: { $0.id == sourceID }) {
+                    if !ws.sources[idx].noteIDs.contains(saved.id) {
+                        ws.sources[idx].noteIDs.append(saved.id)
+                    }
+                }
+            }
+            return saved.id
+        } catch {
+            setStatus(LF("存为资料笔记失败：%@", error.localizedDescription))
+            return nil
         }
     }
 }

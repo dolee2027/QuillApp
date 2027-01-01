@@ -732,6 +732,11 @@ struct AIComposerView: View {
                 focusToken += 1
                 model.openCitationPicker()
             },
+            CommandDef(token: L("/手边文献"), symbol: "book.and.wrench", title: L("引用手边文献"), subtitle: L("直接录入书名、作者与页码引用，不用先写进资料")) { [model] in
+                model.composerText = ""
+                focusToken += 1
+                model.openExternalCitationSheet()
+            },
             CommandDef(token: L("/文件"), symbol: "paperclip", title: L("文件"), subtitle: L("添加文件或图片作为上下文")) { [model] in
                 model.composerText = ""
                 focusToken += 1
@@ -762,7 +767,7 @@ struct AIComposerView: View {
     // MARK: Composer card
 
     private var hasContextChips: Bool {
-        !model.composerContext.isEmpty || !model.autoContextChips.isEmpty || model.activeSkill != nil
+        !model.composerContext.isEmpty || model.activeSkill != nil
     }
 
     private var composerCard: some View {
@@ -840,14 +845,6 @@ struct AIComposerView: View {
                                   focusToken += 1
                               })
             }
-            ForEach(model.autoContextChips) { chip in
-                AIContextChip(symbolName: chip.kind.symbolName,
-                              title: chip.title,
-                              subtitle: L("自动附带"),
-                              isAuto: true,
-                              thumbnailData: nil,
-                              onRemove: onRemoveAutoContext)
-            }
             ForEach(model.composerContext) { item in
                 AIContextChip(symbolName: item.kind.symbolName,
                               title: item.title,
@@ -858,10 +855,6 @@ struct AIComposerView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func onRemoveAutoContext() {
-        model.dismissAutoContext()
     }
 
     private var listeningRow: some View {

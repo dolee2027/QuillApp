@@ -24,6 +24,8 @@ public struct CitationAtom: Codable, Equatable, Identifiable, Sendable {
     public var locator: CitationLocator?
     /// 留作候选时所在的小节（写作项目）；用于面板按小节筛选。
     public var sectionID: String?
+    /// 手边文献直引指向的来源作品；此时 `noteID` 为空，摘录与页码保存在原子里。
+    public var sourceID: String?
     public var createdAt: Date
 
     public init(id: String = IDGen.new("atom"),
@@ -32,6 +34,7 @@ public struct CitationAtom: Codable, Equatable, Identifiable, Sendable {
                 excerptHash: String? = nil,
                 locator: CitationLocator? = nil,
                 sectionID: String? = nil,
+                sourceID: String? = nil,
                 createdAt: Date = Date()) {
         self.id = id
         self.noteID = noteID
@@ -39,6 +42,7 @@ public struct CitationAtom: Codable, Equatable, Identifiable, Sendable {
         self.excerptHash = excerptHash ?? CitationExcerpt.hash(CitationExcerpt.normalize(excerpt))
         self.locator = locator
         self.sectionID = sectionID
+        self.sourceID = sourceID
         self.createdAt = createdAt
     }
 }
@@ -73,7 +77,7 @@ public struct CitationRule: Codable, Equatable, Identifiable, Sendable {
 
 /// 来源作品：生成参考文献时由作者确认后才写入，写作过程中不要求填写。
 public struct SourceWork: Codable, Equatable, Identifiable, Sendable {
-    public enum Kind: String, Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Equatable, Sendable, CaseIterable {
         case book
         case journal
         case web

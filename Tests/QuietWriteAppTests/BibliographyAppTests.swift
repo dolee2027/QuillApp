@@ -274,4 +274,123 @@ struct BibliographyAppTests {
         let newTarget = BibliographyTarget(id: "new:section", title: "新建", detail: "", kind: .newSection)
         #expect(model.bibliographyTargetHasContent(newTarget) == false)
     }
+
+    /// 复用手边文献测试宿主：打开真实工程与编辑器，并写入「正文」二字。
+    private func makeExternalCitationHost() throws -> (TempHost, String, CompositionTextView) {
+        let host = makeHost()
+        let model = host.model
+        let info = try WorkStore.create(in: host.root, name: "测试工程")
+        let packageURL = try #require(info.packageURL)
+        let layout = LibraryLayout(workPackage: packageURL)
+        let store = try ProjectStore.create(in: layout, name: "测试书稿")
+        model.openWork(at: packageURL)
+        model.openProject(id: store.projectID)
+        let outline = try store.loadOutline()
+        let sid = try #require(OutlineTree.sectionIDs(in: outline).first)
+        model.sectionDocs[sid] = RichDoc(paragraphs: [Paragraph(id: "p1", runs: [TextRun(text: "正文")])])
+        model.openSession(sectionIDs: [sid], selected: sid)
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(size: NSSize(width: 500, height: 10_000))
+        layoutManager.addTextContainer(textContainer)
+        let tv = CompositionTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 800), textContainer: textContainer)
+        model.editor.attach(textView: tv, container: EditorContainerView())
+        tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+        return (host, sid, tv)
+    }
+
+    @Test func externalSourceCitationNeedsNoNoteAndAppearsInBibliography() throws {
+        let (host, sid, tv) = try makeExternalCitationHost()
+        defer { host.cleanup() }
+        let model = host.model
+
+        let ok = model.confirmExternalCitation(
+            excerpt: "媒介的形式会塑造我们思考的方式。",
+            page: "42",
+            title: "娱乐至死",
+            authors: ["尼尔·波兹曼"],
+            publisher: "中信出版社",
+            year: "2015",
+            isbn: "",
+            doi: "",
+            kind: .book,
+            alsoSaveAsNote: false
+        )
+        #expect(ok)
+        #expect(tv.string.contains("[1]"))
+        #expect(model.notes.isEmpty)
+        #expect(model.citations.sources.count == 1)
+        let source = try #require(model.citations.sources.first)
+        #expect(source.title == "娱乐至死")
+        #expect(source.confirmed)
+        #expect(source.noteIDs.isEmpty)
+        let atom = try #require(model.citations.atoms.first)
+        #expect(atom.noteID.isEmpty)
+        #expect(atom.sourceID == source.id)
+        #expect(atom.locator?.page == "42")
+
+        let merged = try #require(model.editor.currentMerged())
+        let cite = merged.paragraphs.flatMap { $0.paragraph.runs }.compactMap { $0.attrs?.citation }.first
+        #expect(cite?.sourceID == source.id)
+        #expect(cite?.noteID.isEmpty == true)
+        #expect(cite?.locator?.page == "42")
+
+        let plan = model.makeBibliographyPlan(for: .sections([sid]))
+        #expect(plan.sources.map(\.title) == ["娱乐至死"])
+        #expect(plan.entries.count == 1)
+        #expect(plan.entries.first?.number == 1)
+        let lines = model.formattedBibliography(plan: plan, style: .gbt7714)
+        #expect(lines.count == 1)
+        #expect(lines.first?.contains("[1] 尼尔·波兹曼. 娱乐至死") == true)
+
+        model.openCitation(try #require(cite))
+        #expect(model.externalCitationDetail?.sourceID == source.id)
+        #expect(model.externalCitationDetail?.page == "42")
+    }
+
+    @Test func externalCitationSurvivesDragMoveAndCopyPaste() throws {
+        let (host, sid, tv) = try makeExternalCitationHost()
+        defer { host.cleanup() }
+        let model = host.model
+        #expect(model.confirmExternalCitation(
+            excerpt: "媒介的形式会塑造我们思考的方式。",
+            page: "42",
+            title: "娱乐至死",
+            authors: ["尼尔·波兹曼"],
+            publisher: "中信出版社",
+            year: "2015",
+            isbn: "",
+            doi: "",
+            kind: .book,
+            alsoSaveAsNote: false
+        ))
+        let sourceID = try #require(model.citations.sources.first?.id)
+        let start = (tv.string as NSString).range(of: "[1]")
+        #expect(start.location == 2)
+
+        // 拖动移动编号到开头，载荷与来源仍然保留。
+        tv.setSelectedRange(start)
+        #expect(tv.moveSelection(toUTF16: 0))
+        #expect(tv.string.hasPrefix("[1]"))
+        let moved = try #require(model.editor.currentMerged())
+        let movedCite = moved.paragraphs.flatMap { $0.paragraph.runs }.compactMap { $0.attrs?.citation }.first
+        #expect(movedCite?.sourceID == sourceID)
+        #expect(movedCite?.refID == model.citations.references.first?.id)
+
+        // 复制该编号时，富文本片段仍带引用载荷与 sourceID。
+        let copied = tv.textStorage!.attributedSubstring(from: NSRange(location: 0, length: 3))
+        let segments = CompositionTextView.segments(from: copied)
+        #expect(segments.count == 1)
+        if case .citation(let citation) = segments.first {
+            #expect(citation.sourceID == sourceID)
+        } else {
+            #expect(Bool(false))
+        }
+
+        // 参考文献仍能识别到这条直引。
+        let plan = model.makeBibliographyPlan(for: .sections([sid]))
+        #expect(plan.entries.count == 1)
+        #expect(plan.sources.first?.title == "娱乐至死")
+    }
 }

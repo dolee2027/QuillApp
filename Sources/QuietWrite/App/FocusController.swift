@@ -31,6 +31,14 @@ final class FocusController {
     /// 最大化窗口收起顶部 chrome 前的原始 frame，恢复时还原。
     private var savedNormalFrame: NSRect?
     private var closeObserver: NSObjectProtocol?
+    /// 专注态窗口铺满屏幕时，为刘海屏摄像头区域让出的顶部高度（含少量间距）；无刘海屏为 0。
+    private(set) var topSafeInset: CGFloat = 0
+
+    /// 刘海屏顶部摄像头区域高度；非刘海屏或无法读取时返回 0。
+    private static func topSafeInset(for screen: NSScreen) -> CGFloat {
+        let notch = screen.safeAreaInsets.top
+        return notch > 0.5 ? notch + 10 : 0
+    }
 
     var isActive: Bool {
         savedFrame != nil || usesNativeFullScreen
@@ -132,6 +140,7 @@ final class FocusController {
         // styleMask to clear the fullScreen bit outside a transition raises an AppKit exception.
         if window.styleMask.contains(.fullScreen) {
             usesNativeFullScreen = true
+            topSafeInset = 0
             window.acceptsMouseMovedEvents = true
             if window.isVisible { window.makeKeyAndOrderFront(nil) }
             return
@@ -147,6 +156,7 @@ final class FocusController {
         window.hasShadow = false
         window.acceptsMouseMovedEvents = true
         NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+        topSafeInset = Self.topSafeInset(for: screen)
         let target = screen.frame
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25
@@ -158,6 +168,7 @@ final class FocusController {
 
     func exit() {
         guard let window else { return }
+        topSafeInset = 0
         if usesNativeFullScreen {
             usesNativeFullScreen = false
             window.collectionBehavior = [.fullScreenPrimary]

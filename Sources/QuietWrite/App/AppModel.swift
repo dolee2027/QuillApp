@@ -100,6 +100,8 @@ final class AppModel: ObservableObject {
     @Published var selectedNoteID: String?
     @Published var renamingNodeID: String?
     @Published var isFocusMode = false
+    /// 专注态下为刘海屏摄像头区域让出的顶部高度（屏幕坐标，0 表示无刘海）。
+    @Published var focusTopInset: CGFloat = 0
     @Published var isFocusOutlineVisible = false
     @Published var focusBarVisible = false
     @Published var statusText = "已保存" {
@@ -208,7 +210,6 @@ final class AppModel: ObservableObject {
     @Published var composerContext: [AIContextItem] = []
     @Published var activeSkillID: String? = nil
     @Published var requestedSettingsPage: SettingsPage? = nil
-    @Published var suppressAutoContextForNextSend = false
     @Published var aiNotice: String? = nil
     @Published var archivedConversations: [AIConversation] = []
     @Published var currentConversationID: String = IDGen.new("conv")
@@ -267,6 +268,10 @@ final class AppModel: ObservableObject {
     /// 规则文本防抖落盘任务。
     var citationRulesSaveTask: Task<Void, Never>? = nil
     @Published var bibliographyRequest: BibliographyRequest? = nil
+    /// 「引用手边文献」录入表：不依赖资料笔记，出处直接进工程引用仓。
+    @Published var externalCitationSheetVisible = false
+    /// 点击手边文献 `[n]` 时展示的出处卡片。
+    @Published var externalCitationDetail: ExternalCitationDetail? = nil
 
     var currentSessionIDs: [String] = []
     private var snapshotTakenThisSession = false
@@ -396,6 +401,9 @@ final class AppModel: ObservableObject {
         editor.onPickCitation = { [weak self] in
             self?.openCitationPicker()
         }
+        editor.onExternalCitation = { [weak self] in
+            self?.openExternalCitationSheet()
+        }
 
         noteEditor.onDocumentChanged = { [weak self] merged in
             self?.noteEditorProduced(merged)
@@ -422,6 +430,9 @@ final class AppModel: ObservableObject {
         }
         noteEditor.onPickCitation = { [weak self] in
             self?.openCitationPicker()
+        }
+        noteEditor.onExternalCitation = { [weak self] in
+            self?.openExternalCitationSheet()
         }
         noteEditor.onSaveSelectionAsCandidate = { [weak self] in
             self?.saveSelectedNoteTextAsCandidate()
@@ -561,6 +572,11 @@ final class AppModel: ObservableObject {
 
     func setAIWidth(_ width: Double, persist: Bool = false) {
         settings.aiPanelWidth = width
+        if persist { try? settingsStore.save(settings) }
+    }
+
+    func setAIComposerHeight(_ height: Double, persist: Bool = false) {
+        settings.aiComposerHeight = height
         if persist { try? settingsStore.save(settings) }
     }
 
@@ -2263,6 +2279,13 @@ final class AppModel: ObservableObject {
             }
         case .legacy:
             openNote(id: citation.noteID)
+        case .bibliographic:
+            externalCitationDetail = ExternalCitationDetail(
+                atomID: citation.refID ?? "",
+                sourceID: citation.sourceID ?? "",
+                excerpt: citation.excerpt ?? "",
+                page: citation.locator?.page ?? ""
+            )
         }
     }
 
@@ -3007,7 +3030,6 @@ final class AppModel: ObservableObject {
         let skill = activeSkill
         guard !trimmed.isEmpty || skill != nil else { return }
         let items = composerContext
-        let excludeAuto = suppressAutoContextForNextSend
         aiNotice = nil
         if items.contains(where: { $0.kind == .image }),
            !ModelCapabilities.supportsVision(kind: activeChatConfig.kind, model: activeChatConfig.model) {
@@ -3015,7 +3037,6 @@ final class AppModel: ObservableObject {
             return
         }
         composerContext = []
-        suppressAutoContextForNextSend = false
         activeSkillID = nil
         if let skill {
             let requestText = trimmed.isEmpty ? skill.displayName : trimmed
@@ -3033,14 +3054,13 @@ final class AppModel: ObservableObject {
                        explicitTargetRange: nil,
                        attachments: items,
                        mode: settings.aiMode,
-                       includeAutoContext: !excludeAuto && settings.aiMode != .answerOnly)
+                       includeAutoContext: false)
     }
 
     func runSelectionAction(_ action: AIAction) {
         let range = activeEditor.contextTargetRange()
         let items = composerContext
         composerContext = []
-        suppressAutoContextForNextSend = false
         startAIRequest(action: action,
                        userText: action.title,
                        explicitTargetRange: range,
@@ -3652,6 +3672,7 @@ final class AppModel: ObservableObject {
             focusBarVisible = false
         }
         focus.enter()
+        focusTopInset = focus.topSafeInset
         DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
     }
 
@@ -3665,6 +3686,7 @@ final class AppModel: ObservableObject {
             focusBarVisible = false
         }
         focus.exit()
+        focusTopInset = 0
         DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
     }
 

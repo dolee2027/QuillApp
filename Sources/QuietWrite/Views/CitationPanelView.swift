@@ -136,7 +136,7 @@ struct CitationSidebarView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack(spacing: 4) {
-                Text(model.citationTitle(for: atom.noteID))
+                Text(model.citationDisplayTitle(for: atom))
                     .font(.system(size: 9.5))
                     .foregroundColor(model.theme.secondaryText)
                     .lineLimit(1)
@@ -719,7 +719,7 @@ private struct CandidateRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(model.citationTitle(for: atom.noteID))
+                    Text(model.citationDisplayTitle(for: atom))
                         .font(.custom("STSongti-SC-Bold", size: 12.5))
                         .foregroundColor(model.theme.text)
                         .lineLimit(1)
@@ -799,7 +799,7 @@ private struct UsedCitationRow: View {
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(model.supportNoteTitle(for: item.citation.noteID))
+                    Text(model.citationDisplayTitle(for: item.citation))
                         .font(.custom("STSongti-SC-Bold", size: 12.5))
                         .foregroundColor(model.theme.text)
                         .lineLimit(1)
@@ -890,12 +890,10 @@ private struct PendingCitationRow: View {
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(model.theme.fieldBackground.opacity(0.8)))
                         .lineLimit(1)
-                    if !item.citation.noteID.isEmpty {
-                        Text(model.supportNoteTitle(for: item.citation.noteID))
-                            .font(.system(size: 10.5))
-                            .foregroundColor(model.theme.secondaryText)
-                            .lineLimit(1)
-                    }
+                    Text(model.citationDisplayTitle(for: item.citation))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText)
+                        .lineLimit(1)
                 }
                 Text(item.excerpt.isEmpty ? item.label : item.excerpt)
                     .font(.custom("STSongti-SC-Regular", size: 12.5))

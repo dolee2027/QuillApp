@@ -19,13 +19,6 @@ import PDFKit
 import UniformTypeIdentifiers
 import QuietWriteCore
 
-/// 自动附带的上下文提示（Composer 顶部显示，不可单独编辑，发送前后可关闭）。
-struct AIAutoContextChip: Identifiable, Equatable {
-    let id: String
-    let kind: AIContextKind
-    let title: String
-}
-
 /// AI 写作副驾驶在 App 状态层的扩展：上下文条目、模型配置、会话持久化、计划执行、
 /// 语音输入回调与把产出写回正文。推理与上下文协议在 `QuietWriteCore`。
 extension AppModel {
@@ -196,35 +189,6 @@ extension AppModel {
     }
 
     // MARK: - Composer context
-
-    var autoContextChips: [AIAutoContextChip] {
-        guard !suppressAutoContextForNextSend,
-              (hasActiveSession || isNoteWorkspace),
-              activeEditor.textView != nil else { return [] }
-        var chips: [AIAutoContextChip] = []
-        if activeEditor.selectionLength > 0 {
-            chips.append(AIAutoContextChip(id: "auto-selection", kind: .selection, title: LF("选区 %d 字", activeEditor.selectionLength)))
-        } else {
-            let paragraph = activeEditor.currentParagraphText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if paragraph.count >= 2 {
-                chips.append(AIAutoContextChip(id: "auto-paragraph", kind: .selection, title: L("当前段落")))
-            }
-        }
-        if isNoteWorkspace {
-            let title = noteDraft?.displayTitle ?? ""
-            if !title.isEmpty {
-                chips.append(AIAutoContextChip(id: "auto-section", kind: .section, title: L("当前资料")))
-            }
-        } else if !currentSectionTitle.isEmpty {
-            chips.append(AIAutoContextChip(id: "auto-section", kind: .section, title: LF("小节 · %@", currentSectionTitle)))
-        }
-        return chips
-    }
-
-    /// 移除自动上下文（只影响下一次发送）。
-    func dismissAutoContext() {
-        suppressAutoContextForNextSend = true
-    }
 
     private func contextDedupeKey(_ item: AIContextItem) -> String {
         switch item.kind {
@@ -879,7 +843,6 @@ extension AppModel {
         composerText = ""
         composerContext = []
         activeSkillID = nil
-        suppressAutoContextForNextSend = false
         aiNotice = nil
         isStreamingAI = false
     }
@@ -933,7 +896,6 @@ extension AppModel {
         composerText = ""
         composerContext = []
         activeSkillID = nil
-        suppressAutoContextForNextSend = false
         aiNotice = nil
         voiceInput.cancel()
         voiceBaseText = ""
@@ -1050,7 +1012,7 @@ extension AppModel {
                        explicitTargetRange: nil,
                        attachments: [],
                        mode: mode,
-                       includeAutoContext: mode != .answerOnly)
+                       includeAutoContext: false)
     }
 
     /// 把文本插入当前编辑器光标处（生成内容作为独立段落插入，支持书写撤销）。

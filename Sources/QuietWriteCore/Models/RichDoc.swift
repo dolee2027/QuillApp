@@ -181,6 +181,8 @@ public struct CitationRef: Codable, Equatable, Hashable, Sendable {
     public var pending: Bool?
     /// 新式引用：指向库级引用仓里的一条 `CitationReference`；编号按文档顺序派生，不存编号。
     public var refID: String?
+    /// 手边文献直引：直接指向引用仓里的一条 `SourceWork`，不依赖资料笔记；随正文富文本一起移动。
+    public var sourceID: String?
 
     public init(noteID: String,
                 label: String,
@@ -188,7 +190,8 @@ public struct CitationRef: Codable, Equatable, Hashable, Sendable {
                 excerptHash: String? = nil,
                 locator: CitationLocator? = nil,
                 pending: Bool? = nil,
-                refID: String? = nil) {
+                refID: String? = nil,
+                sourceID: String? = nil) {
         self.noteID = noteID
         self.label = label
         self.excerpt = excerpt
@@ -196,6 +199,7 @@ public struct CitationRef: Codable, Equatable, Hashable, Sendable {
         self.locator = locator
         self.pending = pending
         self.refID = refID
+        self.sourceID = sourceID
     }
 
     public var isPending: Bool { pending == true }
