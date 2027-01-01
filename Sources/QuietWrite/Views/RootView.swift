@@ -73,9 +73,6 @@ struct RootView: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .top) {
-            if !model.isFocusMode { TopIslandDock() }
-        }
         .overlay(alignment: .bottom) {
             if let toast = model.statusToast {
                 StatusToastView(toast: toast)
@@ -87,19 +84,6 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.18), value: model.statusToast)
         .background(WindowAccessor { window in model.configure(window: window) })
         .task { await model.start() }
-    }
-}
-
-/// 顶部中央的深色承托：让系统灵动岛的黑胶囊与窗口顶栏融成一体，不显得突兀。
-private struct TopIslandDock: View {
-    var body: some View {
-        Color(hex: 0x0B0B0B)
-            .frame(width: 132, height: 26)
-            .clipShape(UnevenRoundedRectangle(
-                topLeadingRadius: 0, bottomLeadingRadius: 10,
-                bottomTrailingRadius: 10, topTrailingRadius: 0
-            ))
-            .allowsHitTesting(false)
     }
 }
 
