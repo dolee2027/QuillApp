@@ -208,7 +208,6 @@ final class AppModel: ObservableObject {
     @Published var composerContext: [AIContextItem] = []
     @Published var activeSkillID: String? = nil
     @Published var requestedSettingsPage: SettingsPage? = nil
-    @Published var suppressAutoContextForNextSend = false
     @Published var aiNotice: String? = nil
     @Published var archivedConversations: [AIConversation] = []
     @Published var currentConversationID: String = IDGen.new("conv")
@@ -571,6 +570,11 @@ final class AppModel: ObservableObject {
 
     func setAIWidth(_ width: Double, persist: Bool = false) {
         settings.aiPanelWidth = width
+        if persist { try? settingsStore.save(settings) }
+    }
+
+    func setAIComposerHeight(_ height: Double, persist: Bool = false) {
+        settings.aiComposerHeight = height
         if persist { try? settingsStore.save(settings) }
     }
 
@@ -3024,7 +3028,6 @@ final class AppModel: ObservableObject {
         let skill = activeSkill
         guard !trimmed.isEmpty || skill != nil else { return }
         let items = composerContext
-        let excludeAuto = suppressAutoContextForNextSend
         aiNotice = nil
         if items.contains(where: { $0.kind == .image }),
            !ModelCapabilities.supportsVision(kind: activeChatConfig.kind, model: activeChatConfig.model) {
@@ -3032,7 +3035,6 @@ final class AppModel: ObservableObject {
             return
         }
         composerContext = []
-        suppressAutoContextForNextSend = false
         activeSkillID = nil
         if let skill {
             let requestText = trimmed.isEmpty ? skill.displayName : trimmed
@@ -3050,14 +3052,13 @@ final class AppModel: ObservableObject {
                        explicitTargetRange: nil,
                        attachments: items,
                        mode: settings.aiMode,
-                       includeAutoContext: !excludeAuto && settings.aiMode != .answerOnly)
+                       includeAutoContext: false)
     }
 
     func runSelectionAction(_ action: AIAction) {
         let range = activeEditor.contextTargetRange()
         let items = composerContext
         composerContext = []
-        suppressAutoContextForNextSend = false
         startAIRequest(action: action,
                        userText: action.title,
                        explicitTargetRange: range,

@@ -767,7 +767,7 @@ struct AIComposerView: View {
     // MARK: Composer card
 
     private var hasContextChips: Bool {
-        !model.composerContext.isEmpty || !model.autoContextChips.isEmpty || model.activeSkill != nil
+        !model.composerContext.isEmpty || model.activeSkill != nil
     }
 
     private var composerCard: some View {
@@ -845,14 +845,6 @@ struct AIComposerView: View {
                                   focusToken += 1
                               })
             }
-            ForEach(model.autoContextChips) { chip in
-                AIContextChip(symbolName: chip.kind.symbolName,
-                              title: chip.title,
-                              subtitle: L("自动附带"),
-                              isAuto: true,
-                              thumbnailData: nil,
-                              onRemove: onRemoveAutoContext)
-            }
             ForEach(model.composerContext) { item in
                 AIContextChip(symbolName: item.kind.symbolName,
                               title: item.title,
@@ -863,10 +855,6 @@ struct AIComposerView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func onRemoveAutoContext() {
-        model.dismissAutoContext()
     }
 
     private var listeningRow: some View {

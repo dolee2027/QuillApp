@@ -81,6 +81,26 @@ enum PaneMetrics {
     }
 }
 
+/// AI 输入区拖动高度的夹紧与默认复位计算（纯函数，便于单测）。
+enum AIComposerMetrics {
+    static let defaultComposerHeight: Double = 176
+    static let minComposerHeight: Double = 132
+    static let maxComposerHeight: Double = 420
+    /// 给 AI 栏标题与消息区留出的最小高度。
+    static let minMessageAreaHeight: Double = 140
+
+    static func clamp(_ value: Double, min: Double, max: Double) -> Double {
+        Swift.min(Swift.max(value, min), Swift.max(min, max))
+    }
+
+    /// 在当前 AI 栏可用高度下，输入区可拖到的最大高度。
+    static func maxComposerHeight(available: Double) -> Double {
+        clamp(min(maxComposerHeight, available - minMessageAreaHeight),
+              min: minComposerHeight,
+              max: maxComposerHeight)
+    }
+}
+
 /// 可拖动的分隔线：拖动调整宽度，双击恢复默认值。
 struct ResizableDivider: View {
     @EnvironmentObject var model: AppModel
@@ -138,6 +158,60 @@ struct ResizableDivider: View {
                 }
             }
             .help(L("拖动调整宽度，双击恢复默认"))
+    }
+}
+
+/// 水平分隔线：上下拖动调整输入区高度，双击恢复默认值。
+struct HorizontalResizableDivider: View {
+    @EnvironmentObject var model: AppModel
+    let height: Double
+    let onResize: (Double, Bool) -> Void
+    let onReset: () -> Void
+
+    @State private var hovering = false
+    @State private var cursorPushed = false
+    @State private var startHeight: Double? = nil
+
+    var body: some View {
+        Rectangle()
+            .fill(hovering ? model.theme.accent.opacity(0.45) : model.theme.hairline)
+            .frame(height: hovering ? 2 : 1)
+            .frame(height: 8)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { value in
+                        if startHeight == nil { startHeight = height }
+                        let delta = value.startLocation.y - value.location.y
+                        onResize((startHeight ?? height) + Double(delta), false)
+                    }
+                    .onEnded { value in
+                        let delta = value.startLocation.y - value.location.y
+                        onResize((startHeight ?? height) + Double(delta), true)
+                        startHeight = nil
+                    }
+            )
+            .onTapGesture(count: 2) {
+                startHeight = nil
+                onReset()
+            }
+            .onHover { isHovering in
+                hovering = isHovering
+                if isHovering && !cursorPushed {
+                    NSCursor.resizeUpDown.push()
+                    cursorPushed = true
+                } else if !isHovering && cursorPushed {
+                    NSCursor.pop()
+                    cursorPushed = false
+                }
+            }
+            .onDisappear {
+                if cursorPushed {
+                    NSCursor.pop()
+                    cursorPushed = false
+                }
+            }
+            .help(L("拖动调整输入区高度，双击恢复默认"))
     }
 }
 

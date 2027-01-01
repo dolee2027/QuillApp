@@ -745,4 +745,54 @@ struct AICopilotTests {
         #expect(!model.isFocusMode)
         #expect(model.isNoteWorkspace)
     }
+
+    @Test func standardChatHasNoDefaultContextAndKeepsManualContext() async throws {
+        let host = makeTempHost()
+        defer { host.cleanup() }
+        let model = host.model
+        model.addChatProfile(presetID: ChatPreset.ollamaID, model: "mock-model")
+        let provider = MockChatProvider(responses: [["回答。"]])
+        model.chatProviderOverride = provider
+
+        let h = makeEditorHarness(controller: model.editor)
+        let doc = RichDoc(paragraphs: [Paragraph(id: "p1", style: .body, text: "绝密段落GAMMA的独特内容。")])
+        model.editor.present(merged: Scrivenings.merge([("s1", doc)]), sectionIDs: ["s1"], settings: Self.settings, theme: Self.theme)
+        h.textView.setSelectedRange(NSRange(location: 0, length: (h.textView.string as NSString).length))
+
+        model.sendChat("这段在说什么？")
+        let finished = await waitUntil { !model.isStreamingAI && model.messages.count >= 2 }
+        #expect(finished)
+        let prompts = provider.recordedPrompts()
+        #expect(prompts.count == 1)
+        #expect(!prompts[0].contains("绝密段落GAMMA"))
+        #expect(!prompts[0].contains("### 目标段落"))
+        #expect(!prompts[0].contains("### 相邻上下文"))
+
+        // 手动添加上下文仍照常发送，并在发送后清空待用清单。
+        model.addSelectionToAIComposer()
+        #expect(model.composerContext.count == 1)
+        provider.setResponses([["手动上下文回答。"]])
+        model.sendChat("请说明这段")
+        let finished2 = await waitUntil { !model.isStreamingAI && provider.recordedPrompts().count == 2 }
+        #expect(finished2)
+        #expect(provider.recordedPrompts()[1].contains("绝密段落GAMMA"))
+        #expect(model.composerContext.isEmpty)
+    }
+
+    @Test func aiComposerHeightClampsAndPersists() throws {
+        #expect(AIComposerMetrics.clamp(10, min: AIComposerMetrics.minComposerHeight, max: 420) == AIComposerMetrics.minComposerHeight)
+        #expect(AIComposerMetrics.maxComposerHeight(available: 300) == 160)
+        #expect(AIComposerMetrics.maxComposerHeight(available: 900) == AIComposerMetrics.maxComposerHeight)
+
+        let host = makeTempHost()
+        defer { host.cleanup() }
+        let model = host.model
+        #expect(model.settings.aiComposerHeight == AIComposerMetrics.defaultComposerHeight)
+        model.setAIComposerHeight(260, persist: true)
+        let loaded = SettingsStore(url: LibraryLayout.librarySettingsURL(host.root)).load()
+        #expect(loaded.aiComposerHeight == 260)
+
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"theme":"paper"}"#.utf8))
+        #expect(legacy.aiComposerHeight == AIComposerMetrics.defaultComposerHeight)
+    }
 }
