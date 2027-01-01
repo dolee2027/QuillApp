@@ -330,6 +330,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var lastSidebarTab: String? = nil
     /// 最近打开的工程包路径（含文库外打开的工程），首页可快速再次打开。
     public var recentWorkPaths: [String] = []
+    /// 每个工程内项目的最近使用顺序（workID → 最近打开的项目 ID，新→旧，上限 12 条），
+    /// 供左上角菜单「项目」列表按最近使用排序。
+    public var recentProjectIDs: [String: [String]] = [:]
     /// 可拖动面板宽度（默认值与 UIAssets 常量一致）。
     public var sidebarWidth: Double = 248
     public var aiPanelWidth: Double = 356
@@ -410,6 +413,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lastResearchProjectID = try c.decodeIfPresent(String.self, forKey: .lastResearchProjectID)
         lastSidebarTab = try c.decodeIfPresent(String.self, forKey: .lastSidebarTab)
         recentWorkPaths = try c.decodeIfPresent([String].self, forKey: .recentWorkPaths) ?? []
+        recentProjectIDs = try c.decodeIfPresent([String: [String]].self, forKey: .recentProjectIDs) ?? [:]
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 248
         aiPanelWidth = try c.decodeIfPresent(Double.self, forKey: .aiPanelWidth) ?? 356
         aiComposerHeight = try c.decodeIfPresent(Double.self, forKey: .aiComposerHeight) ?? 176

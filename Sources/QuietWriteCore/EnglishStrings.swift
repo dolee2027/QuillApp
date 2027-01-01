@@ -51,6 +51,8 @@ public enum EnglishStrings {
 
         // 侧栏底栏与页签
         "项目": "Project",
+        "最近工程": "Recent Works",
+        "最近项目": "Recent Projects",
         "大纲": "Outline",
         "资料": "Research",
         "新建小节": "New Section",

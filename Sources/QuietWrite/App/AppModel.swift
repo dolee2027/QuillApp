@@ -50,6 +50,20 @@ final class AppModel: ObservableObject {
     @Published var settings: AppSettings
     @Published private(set) var libraryRoot: URL
     @Published var works: [WorkInfo] = []
+    /// 「最近工程」菜单排序：按最近打开在前（复用 recentWorkPaths 的打开顺序），没记录过的保持原有列表顺序。
+    var worksByRecentUse: [WorkInfo] {
+        let paths = settings.recentWorkPaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        return works.sorted { lhs, rhs in
+            let lp = lhs.packageURL.map { paths.firstIndex(of: $0.standardizedFileURL.path) } ?? nil
+            let rp = rhs.packageURL.map { paths.firstIndex(of: $0.standardizedFileURL.path) } ?? nil
+            let li = lp ?? Int.max
+            let ri = rp ?? Int.max
+            if li != ri { return li < ri }
+            let lo = works.firstIndex(where: { $0.id == lhs.id }) ?? Int.max
+            let ro = works.firstIndex(where: { $0.id == rhs.id }) ?? Int.max
+            return lo < ro
+        }
+    }
     @Published var currentWork: WorkInfo? = nil
     @Published var newWorkSheetVisible = false {
         didSet { if newWorkSheetVisible { topBarVisible = true } }
@@ -58,6 +72,18 @@ final class AppModel: ObservableObject {
         didSet { if importResearchSheetVisible { topBarVisible = true } }
     }
     @Published var projects: [ProjectInfo] = []
+    /// 「项目」菜单排序：当前工程内的项目按最近使用在前；没记录过的保持原有列表顺序。
+    var projectsByRecentUse: [ProjectInfo] {
+        let ids = settings.recentProjectIDs[currentWork?.id ?? ""] ?? []
+        return projects.sorted { lhs, rhs in
+            let li = ids.firstIndex(of: lhs.id) ?? Int.max
+            let ri = ids.firstIndex(of: rhs.id) ?? Int.max
+            if li != ri { return li < ri }
+            let lo = projects.firstIndex(where: { $0.id == lhs.id }) ?? Int.max
+            let ro = projects.firstIndex(where: { $0.id == rhs.id }) ?? Int.max
+            return lo < ro
+        }
+    }
     @Published var currentProject: ProjectInfo? = nil
     @Published var showWelcome: Bool = false
 
@@ -1126,6 +1152,12 @@ final class AppModel: ObservableObject {
             clearNavigationHistory()
             var s = settings
             s.lastProjectID = id
+            // 记录本工程内项目的最近使用顺序（新→旧），供左上角菜单「项目」列表排序。
+            let workKey = currentWork?.id ?? ""
+            var recentIDs = s.recentProjectIDs[workKey] ?? []
+            recentIDs.removeAll { $0 == id }
+            recentIDs.insert(id, at: 0)
+            s.recentProjectIDs[workKey] = Array(recentIDs.prefix(12))
             settings = s
             try? settingsStore.save(s)
             refreshProjectTrash()

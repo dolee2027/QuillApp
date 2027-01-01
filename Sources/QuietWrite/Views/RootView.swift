@@ -473,21 +473,36 @@ struct TopBar: View {
         .background(model.theme.windowBackground)
     }
 
+    /// 左上角标题：`工程名/项目名`，把「工程 ⊃ 写作项目」的层级直接显示出来；无项目时只显示工程名。
+    private var workProjectTitle: String {
+        let work = model.currentWork?.displayName
+        switch (work, model.currentProject?.name) {
+        case (let work?, let project?): return "\(work)/\(project)"
+        case (let work?, nil): return work
+        default: return L("未选择工程")
+        }
+    }
+
     /// 当前创作项目名放在侧栏顶部，与项目根节点一致；点击可切换或新建项目。
     private var projectMenu: some View {
         Menu {
             Section(L("工程")) {
-                ForEach(model.works) { work in
-                    Button {
-                        model.openWork(id: work.id)
-                    } label: {
-                        if work.id == model.currentWork?.id {
-                            Label(work.name, systemImage: "checkmark")
-                        } else {
-                            Text(work.name)
+                Menu {
+                    ForEach(model.worksByRecentUse) { work in
+                        Button {
+                            model.openWork(id: work.id)
+                        } label: {
+                            if work.id == model.currentWork?.id {
+                                Label(work.name, systemImage: "checkmark")
+                            } else {
+                                Text(work.name)
+                            }
                         }
                     }
+                } label: {
+                    Text(L("最近工程"))
                 }
+                .disabled(model.works.isEmpty)
                 Button(L("新建工程…")) { model.newWorkSheetVisible = true }
                 Button(L("打开工程…")) { model.openWorkFromPanel() }
                 Button(L("重命名当前工程…")) { model.promptRenameCurrentWork() }
@@ -499,18 +514,23 @@ struct TopBar: View {
                 Button(L("关闭工程")) { model.closeWork() }
                     .disabled(model.currentWork == nil)
             }
-            Section(L("写作项目")) {
-                ForEach(model.projects) { project in
-                    Button {
-                        model.openProject(id: project.id)
-                    } label: {
-                        if project.id == model.currentProject?.id {
-                            Label(project.name, systemImage: "checkmark")
-                        } else {
-                            Text(project.name)
+            Section(L("项目")) {
+                Menu {
+                    ForEach(model.projectsByRecentUse) { project in
+                        Button {
+                            model.openProject(id: project.id)
+                        } label: {
+                            if project.id == model.currentProject?.id {
+                                Label(project.name, systemImage: "checkmark")
+                            } else {
+                                Text(project.name)
+                            }
                         }
                     }
+                } label: {
+                    Text(L("最近项目"))
                 }
+                .disabled(model.projects.isEmpty)
                 Button(L("新建项目")) { _ = model.createProject(name: L("未命名项目")) }
                     .disabled(model.currentWork == nil)
                 Button(L("项目回收站…")) { model.openTrashPanel(tab: .project) }
@@ -522,7 +542,7 @@ struct TopBar: View {
                 Image(systemName: "doc.text.fill")
                     .font(.system(size: 12))
                     .foregroundColor(model.theme.accent)
-                Text(model.currentProject?.name ?? model.currentWork?.name ?? L("未选择工程"))
+                Text(workProjectTitle)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(model.theme.text)
                     .lineLimit(1)

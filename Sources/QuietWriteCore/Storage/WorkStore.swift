@@ -109,9 +109,23 @@ public final class WorkStore {
         // 格式版本来自更新版本的 Quill 时直接拒绝打开，避免旧版写坏新格式。
         try FormatVersion.validate(info.schemaVersion, kind: L("工程包"))
         if info.id.isEmpty { info.id = IDGen.new("work") }
-        if info.name.isEmpty { info.name = packageURL.deletingPathExtension().lastPathComponent }
+        // 工程名以包内 `work.json` 为准；但为空或仍是创建时的默认占位名时，改用工程包文件名。
+        // 这样在 Finder 里改名 / 拷贝工程后，界面能立刻跟上，不再显示「未命名工程」。
+        if Self.isUntitledName(info.name) {
+            let fileName = packageURL.deletingPathExtension().lastPathComponent
+            let sanitized = Self.sanitizeName(fileName)
+            if !fileName.isEmpty && sanitized != L("未命名工程") {
+                info.name = sanitized
+            }
+        }
         info.packageURL = packageURL
         return info
+    }
+
+    /// 是否仍是创建时的默认占位工程名（中英文环境下创建都可能写进 `work.json`）。
+    public static func isUntitledName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == L("未命名工程") || trimmed == "Untitled Work"
     }
 
     public func saveInfo(_ info: WorkInfo) throws {
