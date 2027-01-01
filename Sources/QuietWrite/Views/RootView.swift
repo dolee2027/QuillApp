@@ -1519,15 +1519,27 @@ struct CenterPane: View {
     var body: some View {
         ZStack {
             model.isFocusMode ? model.theme.deskBackground : model.theme.editorBackground
-            if let category = model.citationPanelCategory {
-                CitationPanelView(category: category)
-            } else {
-                switch model.workspace {
-                case .outline:
-                    OutlineTableView()
-                case .writing, .note:
-                    WritingPane()
+            Group {
+                if let category = model.citationPanelCategory {
+                    CitationPanelView(category: category)
+                } else {
+                    switch model.workspace {
+                    case .outline:
+                        OutlineTableView()
+                    case .writing, .note:
+                        WritingPane()
+                    }
                 }
+            }
+            // 专注态铺满屏幕时，顶部给刘海 / 摄像头区域留出承托带，纸张与正文不再被刘海压住。
+            .padding(.top, model.isFocusMode ? model.focusTopInset : 0)
+        }
+        // 承托带与刘海同色（黑），浅色桌面上刘海不再凸出来；无刘海屏 focusTopInset 为 0。
+        .overlay(alignment: .top) {
+            if model.isFocusMode, model.focusTopInset > 0 {
+                Rectangle()
+                    .fill(Color.black)
+                    .frame(height: model.focusTopInset)
             }
         }
     }

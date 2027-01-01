@@ -100,6 +100,8 @@ final class AppModel: ObservableObject {
     @Published var selectedNoteID: String?
     @Published var renamingNodeID: String?
     @Published var isFocusMode = false
+    /// 专注态下为刘海屏摄像头区域让出的顶部高度（屏幕坐标，0 表示无刘海）。
+    @Published var focusTopInset: CGFloat = 0
     @Published var isFocusOutlineVisible = false
     @Published var focusBarVisible = false
     @Published var statusText = "已保存" {
@@ -3670,6 +3672,7 @@ final class AppModel: ObservableObject {
             focusBarVisible = false
         }
         focus.enter()
+        focusTopInset = focus.topSafeInset
         DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
     }
 
@@ -3683,6 +3686,7 @@ final class AppModel: ObservableObject {
             focusBarVisible = false
         }
         focus.exit()
+        focusTopInset = 0
         DispatchQueue.main.async { [weak self] in self?.activeEditor.makeFirstResponder() }
     }
 

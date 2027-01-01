@@ -70,8 +70,9 @@ final class EditorContainerView: NSView {
         ctx.setFillColor(theme.nsEditorBackground.cgColor)
         ctx.fill(sheet)
         ctx.restoreGState()
-        // Crisp left/right paper edges
+        // Crisp paper edges；专注态顶部被刘海带隔开，纸的上沿同样需要一条细边收口。
         theme.nsHairline.setFill()
+        NSRect(x: sheet.minX, y: sheet.minY, width: sheet.width, height: 1).fill()
         NSRect(x: sheet.minX, y: sheet.minY, width: 1, height: sheet.height).fill()
         NSRect(x: sheet.maxX - 1, y: sheet.minY, width: 1, height: sheet.height).fill()
     }
