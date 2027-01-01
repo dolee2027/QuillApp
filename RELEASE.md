@@ -56,8 +56,9 @@ git fetch --tags
 | 0.1.5 | 6 | `v0.1.5` | 2026-12-30 | `Quill-0.1.5-macOS-universal.zip` | 行距语义对齐单倍行高并自动迁移旧值、新增段间距调节、默认栏宽与行距微调、页边距与底栏标签优化；Universal（x86_64 + arm64）；SHA-256 `9a35445d57e6b7cfc5cf578dfd1747dfb9a9c10d79d92560135ab7bd71eb5a99`；ad-hoc 签名、未公证 |
 | 0.5.12 | 28 | `v0.5.12` | 2027-01-01 | `Quill-0.5.12-macOS-universal.zip` | 引用中心 v3（候选 / 已选用 / 待解决 / 规则、来源作品与参考文献）、AI 联网（Exa + Tavily）、帮助工程 v9、选中文字拖动移动与虚化虚影、侧栏最近候选、参考文献原位更新与同来源编号合并；Universal（x86_64 + arm64）；SHA-256 `ea4fc9a207f36b78e79fdcc090a8238d8be22bfe3b7c2bc867ddba5bb9326497`；ad-hoc 签名、未公证 |
 | 0.5.16 | 32 | `v0.5.16` | 2027-01-01 | `Quill-0.5.16-macOS-universal.zip` | 引用手边文献、顶部状态胶囊、AI 输入区默认不带上下文且上边缘可拖动调高、专注模式为刘海屏留出黑色承托带；涵盖 0.5.13–0.5.16（未单独发布）；Universal（x86_64 + arm64）；SHA-256 `43ff0f6756b08c5de872fcae700a3ad7435e236e78c76be5310983c5322169c0`；ad-hoc 签名、未公证 |
+| 0.5.17 | 33 | `v0.5.17` | 2027-01-01 | `Quill-0.5.17-macOS-universal.zip` | 工程与项目层级显示（左上角「工程名/项目名」）、最近工程 / 最近项目二级子菜单、Finder 改名后工程名自适应；Universal（x86_64 + arm64）；SHA-256 `48fc6595151a1aa058598696272fca93ce3f2f0015bf7f9136a80eb802795834`；ad-hoc 签名、未公证 |
 
-> 当前 `main` 的 `VERSION` 为 `0.5.16`（build 32），已发布 tag `v0.5.16` 与 `Quill-0.5.16-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
+> 当前 `main` 的 `VERSION` 为 `0.5.17`（build 33），已发布 tag `v0.5.17` 与 `Quill-0.5.17-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
 
 ## 注意事项
 
