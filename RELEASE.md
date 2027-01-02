@@ -58,7 +58,9 @@ git fetch --tags
 | 0.5.16 | 32 | `v0.5.16` | 2027-01-01 | `Quill-0.5.16-macOS-universal.zip` | 引用手边文献、顶部状态胶囊、AI 输入区默认不带上下文且上边缘可拖动调高、专注模式为刘海屏留出黑色承托带；涵盖 0.5.13–0.5.16（未单独发布）；Universal（x86_64 + arm64）；SHA-256 `43ff0f6756b08c5de872fcae700a3ad7435e236e78c76be5310983c5322169c0`；ad-hoc 签名、未公证 |
 | 0.5.17 | 33 | `v0.5.17` | 2027-01-01 | `Quill-0.5.17-macOS-universal.zip` | 工程与项目层级显示（左上角「工程名/项目名」）、最近工程 / 最近项目二级子菜单、Finder 改名后工程名自适应；Universal（x86_64 + arm64）；SHA-256 `48fc6595151a1aa058598696272fca93ce3f2f0015bf7f9136a80eb802795834`；ad-hoc 签名、未公证 |
 
-> 当前 `main` 的 `VERSION` 为 `0.5.17`（build 33），已发布 tag `v0.5.17` 与 `Quill-0.5.17-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
+| 0.5.18 | 34 | `v0.5.18` | 2027-01-02 | `Quill-0.5.18-macOS-universal.zip` | 资料库来源三路并列（最近工程 / 磁盘工程包 / Markdown 文件夹）、合并导入并可挂载到「外脑」文件夹、Markdown 文件夹目录与图片导入、重命名写作项目、资料文件夹行内改名；Universal（x86_64 + arm64）；SHA-256 `9226fd6c9d9737c3b59f02451c357f8b71f2ccd1c0efd7b73946d682fac92132`；ad-hoc 签名、未公证 |
+
+> 当前 `main` 的 `VERSION` 为 `0.5.18`（build 34），已发布 tag `v0.5.18` 与 `Quill-0.5.18-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
 
 ## 注意事项
 
