@@ -60,8 +60,9 @@ git fetch --tags
 
 | 0.5.18 | 34 | `v0.5.18` | 2027-01-02 | `Quill-0.5.18-macOS-universal.zip` | 资料库来源三路并列（最近工程 / 磁盘工程包 / Markdown 文件夹）、合并导入并可挂载到「外脑」文件夹、Markdown 文件夹目录与图片导入、重命名写作项目、资料文件夹行内改名；Universal（x86_64 + arm64）；SHA-256 `9226fd6c9d9737c3b59f02451c357f8b71f2ccd1c0efd7b73946d682fac92132`；ad-hoc 签名、未公证 |
 | 0.5.19 | 35 | `v0.5.19` | 2027-01-02 | `Quill-0.5.19-macOS-universal.zip` | Word 版 pandoc AST 解析与编号层级还原、「编辑 → 文本整理」菜单与导入时整理、撤销批次、AI 逐段深度整理、资料栏排序、资料侧 Scrivenings 合并显示与项目/资料统一轻分隔线；Universal（x86_64 + arm64）；SHA-256 `481783e8cb8a91c029eab4bf073189407ff9d6dd0ededf5c3c1f89f1d738bc24`；ad-hoc 签名、未公证 |
+| 0.5.20 | 36 | `v0.5.20` | 2027-01-02 | `Quill-0.5.20-macOS-universal.zip` | 新增子夜、绢本、星空、青鸟四套主题与专注模式专属纸面/桌面细绒质感；「显示 → 主题」菜单带系统勾选；绢本纸纹减淡；AI 输入区 `@` / `/` 弹层浮于输入卡片上方；Universal（x86_64 + arm64）；SHA-256 `0c9382af01ba62c2c0e7e68915573d1e82eaaf1a3c53be848aa0a55d0c3ba5ac`；ad-hoc 签名、未公证 |
 
-> 当前 `main` 的 `VERSION` 为 `0.5.19`（build 35），已发布 tag `v0.5.19` 与 `Quill-0.5.19-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
+> 当前 `main` 的 `VERSION` 为 `0.5.20`（build 36），已发布 tag `v0.5.20` 与 `Quill-0.5.20-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
 
 ## 注意事项
 
