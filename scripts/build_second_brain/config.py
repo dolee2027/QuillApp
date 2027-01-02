@@ -9,6 +9,8 @@ REPO_ROOT = os.path.abspath(os.path.join(BASE_DIR, "..", ".."))
 
 # 输入：读书笔记 PDF 所在目录
 PDF_DIR = os.path.join(REPO_ROOT, "读书笔记")
+# 输入：Word 版读书笔记（优先源）
+WORD_DIR = os.path.join(PDF_DIR, "读书笔记word版")
 
 # 输出：外脑构建目录
 OUT_DIR = os.path.join(REPO_ROOT, "外脑构建")
@@ -77,6 +79,8 @@ RE_NOTE = re.compile(r"^(?:\d+[\.、)]\s*)?NOTE\s*(\d*)\s*[:：#]?\s*(.*)$", re.
 # 字体映射损坏册（08/09）的结构锚点
 RE_TITLE_LINE = re.compile(r"^书名\s*[:：]\s*(.*)$")
 RE_INFO_ANCHOR = re.compile(r"^基本信息\s*$")
+# Word 版书目标题：`书目：<日期>《书名》`（08/09 册的 Heading 1）
+RE_WORD_BOOK = re.compile(r"^(?:书目|书札)\s*[:：]\s*(.+)")
 RE_GARBAGE = re.compile(r"^[\W_]{4,}$")          # 纯符号行（坏字体标题残骸）
 RE_TRAIL_DATE = re.compile(r"[-—–]\s*\d{4}\s*年.*$")  # 标题尾部日期，如“-2019 年5 月21 日”
 RE_CHAPTER = re.compile(r"^第\s*[一二三四五六七八九十百0-9]+\s*[章节篇讲]\s*[:：]?")
@@ -87,3 +91,31 @@ RE_PURE_NUM = re.compile(r"^\s*\d{1,4}\s*$")  # 纯页码行
 
 # 图片过滤
 MIN_IMG_SIZE = 64  # 像素，小于此视为装饰图
+
+# 页眉/页脚过滤带（pt）：页面顶部/底部该范围内视为页眉页脚
+HEADER_BAND = 55
+FOOTER_BAND = 55
+
+# 项目符号 / Wingdings 私有区 / 缺字占位（PDF 排版符号，非正文文字）
+SYMBOL_CHARS = "⁃❖•§¡¿●○■□▯▪◦·–—□"
+_PUA = "\uF000-\uF0FF"
+RE_SYMBOL_ONLY = re.compile(r"^[\s" + _PUA + re.escape(SYMBOL_CHARS) + r"\*]+$")
+RE_BULLET_PREFIX = re.compile(r"^[\s" + _PUA + re.escape(SYMBOL_CHARS) + r"]+\s*")
+# 孤立编号行（如 "2." 单独一行）
+RE_ORPHAN_NUMBER = re.compile(r"^\d{1,3}[.)、]$")
+# 有序编号行（排除 1.5 这类小数）
+RE_ORDERED_LINE = re.compile(r"^(\d{1,3})[.)、](?!\d)\s*(?=\S)")
+# 行首双编号（如 "2. 3. 历史的作用"），只保留后一个
+RE_DOUBLE_NUMBER = re.compile(r"^(\d{1,2})[.)、]\s+(\d{1,2})[.)、]\s*(?=[\u4e00-\u9fffA-Za-z])")
+
+# 乱码前缀（ASCII 标点/拉丁-1 符号/私有区）后紧跟中文，如 '!"#$%&\'()* 基本信息'
+_GARBLE_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+_GARBLE_EXTRA = "¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿×÷"
+RE_GARBLED_PREFIX = re.compile(
+    "^[" + re.escape(_GARBLE_PUNCT + _GARBLE_EXTRA) + "\u00A0-\u00FF" + _PUA + r"]{3,}\s*(?=[\u4e00-\u9fff])")
+
+# 句末标点：行尾出现这些时视为段落结束（冒号不结束，后文通常是同段字段值或列表引导）
+SENTENCE_END = "。！？；.!?;”」）】…"
+
+# 资料元数据字段行（来源/出版社/作者…）：每个字段独立成段，不与上一段粘连
+RE_FIELD_LINE = re.compile(r"^(?:来源|出版社|阅读日期|作者|书名|译者|版次|页数|定价|出版年|ISBN)(?:\s*[:：]|\s+)")

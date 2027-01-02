@@ -230,6 +230,14 @@ extension AppModel {
 
     /// 重新把一条资料挂到资料编辑器（引用面板关闭时编辑器视图曾卸载）。
     func presentNoteEditor(noteID: String) {
+        if isNoteGroupSession, noteSessionIDs.contains(noteID) {
+            let ids = noteSessionIDs
+            let title = noteSessionTitle
+            let folder = noteSessionFolder
+            noteSessionIDs = []
+            presentResearchSession(ids: ids, title: title, folder: folder)
+            return
+        }
         guard let note = noteDraft ?? notes.first(where: { $0.id == noteID }) ?? researchStore.load(id: noteID) else { return }
         let doc = note.doc
             ?? researchStore.loadRichDoc(id: noteID, project: note.project, folder: note.folder)
@@ -242,6 +250,11 @@ extension AppModel {
                            sectionIDs: [note.id],
                            settings: settings,
                            theme: theme)
+        noteSessionIDs = [note.id]
+        noteSessionTitle = nil
+        noteSessionFolder = nil
+        noteSessionDocs = [note.id: doc]
+        noteSessionBaseline = [note.id: doc]
         DispatchQueue.main.async { [weak self] in self?.noteEditor.makeFirstResponder() }
     }
 

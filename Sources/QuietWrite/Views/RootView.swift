@@ -802,11 +802,11 @@ struct DocumentToolbar: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 8) {
-                if model.isNoteWorkspace {
+                if model.isNoteWorkspace, !model.isNoteGroupSession {
                     noteLinksMenu
                 }
                 StatusIslandView()
-                if model.isNoteWorkspace {
+                if model.isNoteWorkspace, !model.isNoteGroupSession {
                     Button {
                         if let id = model.noteDraft?.id { model.deleteNote(noteID: id) }
                     } label: {
@@ -1719,7 +1719,7 @@ struct DocumentHeaderBar: View {
                 }
                 Spacer().frame(width: 4)
             }
-            Image(systemName: "doc.text")
+            Image(systemName: model.isNoteGroupSession ? "folder" : "doc.text")
                 .font(.system(size: 12))
                 .foregroundColor(model.theme.secondaryText)
             if canRename {
@@ -2389,6 +2389,7 @@ struct ImportResearchView: View {
     @State private var browsedFolderURL: URL?
     @State private var targetHasContent = false
     @State private var mountFolderName = "外脑"
+    @State private var tidyOnImport = true
 
     private var sourceWorks: [WorkInfo] { model.importSourceWorks }
     private var showMountField: Bool { targetHasContent || sourceKind == .markdownFolder }
@@ -2451,6 +2452,17 @@ struct ImportResearchView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5))
                     Text(L("名字可以自己起；导入后也能在资料栏里双击文件夹改名。"))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+            }
+
+            if sourceKind != .markdownFolder {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(L("导入时整理内容格式"), isOn: $tidyOnImport)
+                        .font(.system(size: 12))
+                        .toggleStyle(.checkbox)
+                    Text(L("自动清理导出残留、修复断行与并列编号；来源工程包原样不动。"))
                         .font(.system(size: 10.5))
                         .foregroundColor(model.theme.secondaryText)
                 }
@@ -2528,13 +2540,15 @@ struct ImportResearchView: View {
         case .file:
             guard let url = browsedURL else { return }
             ok = model.importResearchLibrary(fromPackageURL: url,
-                                             mountFolderName: targetHasContent ? mountFolderName : nil)
+                                             mountFolderName: targetHasContent ? mountFolderName : nil,
+                                             tidyOnImport: tidyOnImport)
         case .markdownFolder:
             guard let url = browsedFolderURL else { return }
             ok = model.importMarkdownFolder(at: url, mountFolderName: mountFolderName)
         case .recent:
             ok = model.importResearchLibrary(from: sourceWorkID,
-                                             mountFolderName: targetHasContent ? mountFolderName : nil)
+                                             mountFolderName: targetHasContent ? mountFolderName : nil,
+                                             tidyOnImport: tidyOnImport)
         }
         if ok { model.importResearchSheetVisible = false }
     }

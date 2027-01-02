@@ -335,6 +335,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var recentProjectIDs: [String: [String]] = [:]
     /// 可拖动面板宽度（默认值与 UIAssets 常量一致）。
     public var sidebarWidth: Double = 248
+    /// 资料栏排序字段与方向（仅影响显示顺序）。
+    public var researchSortField: ResearchSortField = .natural
+    public var researchSortAscending: Bool = true
     public var aiPanelWidth: Double = 356
     /// AI 输入区高度（拖动输入区上边缘调整，双击恢复默认）。
     public var aiComposerHeight: Double = 176
@@ -415,6 +418,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         recentWorkPaths = try c.decodeIfPresent([String].self, forKey: .recentWorkPaths) ?? []
         recentProjectIDs = try c.decodeIfPresent([String: [String]].self, forKey: .recentProjectIDs) ?? [:]
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 248
+        researchSortField = try c.decodeIfPresent(ResearchSortField.self, forKey: .researchSortField) ?? .natural
+        researchSortAscending = try c.decodeIfPresent(Bool.self, forKey: .researchSortAscending) ?? true
         aiPanelWidth = try c.decodeIfPresent(Double.self, forKey: .aiPanelWidth) ?? 356
         aiComposerHeight = try c.decodeIfPresent(Double.self, forKey: .aiComposerHeight) ?? 176
         lastExportDirectory = try c.decodeIfPresent(String.self, forKey: .lastExportDirectory)

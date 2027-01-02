@@ -402,7 +402,8 @@ public final class ResearchStore {
 
     /// 把已迁移为 v2 的另一个资料库合并进主资料库：文件夹按路径合并，同 id 资料保留主资料库那份。
     /// - Parameter mountFolder: 非空时，外来资料库的整棵树挂到这个文件夹下（如「外脑」），保持顶层整洁。
-    private func mergeV2Library(from source: URL, into primary: URL, mountFolder: String = "") throws {
+    private func mergeV2Library(from source: URL, into primary: URL, mountFolder: String = "",
+                                tidyContent: Bool = true) throws {
         let fm = FileManager.default
         // 先合并附件：即使另一个资料库没有资料条目，也可能保存着导入过的图片。
         let srcAssets = paths(for: source).assetsDir
@@ -433,7 +434,15 @@ public final class ResearchStore {
                     if findLeafNode(id: node.id, in: primaryOutline) != nil { continue }
                     try ensureFolderPath(folderPath, in: &primaryOutline)
                     if let file = sourceDocs.load(id: node.id) {
-                        try primaryDocs.save(file, id: node.id)
+                        if tidyContent {
+                            let cleaned = ContentCleaner.tidy(file.doc, action: .tidyAll)
+                            let prepared = cleaned.changed
+                                ? ResearchDocumentFile(title: file.title, doc: cleaned.doc)
+                                : file
+                            try primaryDocs.save(prepared, id: node.id)
+                        } else {
+                            try primaryDocs.save(file, id: node.id)
+                        }
                     }
                     insertLeaf(into: &primaryOutline, folderPath: folderPath, leaf: node)
                 }
@@ -450,7 +459,8 @@ public final class ResearchStore {
     /// 来源包原样不动：先复制到隐藏暂存区并迁移为 v2，再合并。
     /// - Returns: 实际使用的挂载文件夹名。
     @discardableResult
-    public func importAndMerge(from sourcePackage: URL, mountFolderName rawName: String) throws -> String {
+    public func importAndMerge(from sourcePackage: URL, mountFolderName rawName: String,
+                               tidyContent: Bool = true) throws -> String {
         let fm = FileManager.default
         let sourceLayout = LibraryLayout(workPackage: sourcePackage)
         guard let sourceDir = WorkStore.primaryResearchDir(in: sourceLayout) else {
@@ -472,8 +482,24 @@ public final class ResearchStore {
         let staging = stagingRoot.appendingPathComponent(sourceDir.lastPathComponent, isDirectory: true)
         try fm.copyItem(at: sourceDir, to: staging)
         try migrateLibraryToV2IfNeeded(staging, backup: false)
-        try mergeV2Library(from: staging, into: primary, mountFolder: mountFolder)
+        try mergeV2Library(from: staging, into: primary, mountFolder: mountFolder, tidyContent: tidyContent)
         return mountFolder
+    }
+
+    /// 对指定资料库目录里所有资料正文执行一次「一键基础整理」，返回实际改动条数。
+    /// 用于整体复制导入资料包后的导入期整理，只作用于目标目录，来源工程包不受影响。
+    @discardableResult
+    public func tidyLibraryContent(in dir: URL) -> Int {
+        let store = docStore(for: dir)
+        var changed = 0
+        for id in store.existingIDs() {
+            guard let file = store.load(id: id) else { continue }
+            let result = ContentCleaner.tidy(file.doc, action: .tidyAll)
+            guard result.changed else { continue }
+            try? store.save(ResearchDocumentFile(title: file.title, doc: result.doc), id: id)
+            changed += 1
+        }
+        return changed
     }
 
     /// 挂载文件夹名净化：`/` 与 `:` 替换为全角，空白裁剪，空则用「外脑」。

@@ -529,6 +529,7 @@ struct ResearchSidebarView: View {
     @EnvironmentObject var model: AppModel
     @State private var query = ""
     @State private var collapsed: Set<String> = []
+    @State private var sortPanelVisible = false
 
     private enum Dialog: Equatable {
         case renameLibrary(id: String)
@@ -625,7 +626,16 @@ struct ResearchSidebarView: View {
 
     private var searchResults: [Note] {
         guard !trimmedQuery.isEmpty else { return [] }
-        return projectNotes.filter { $0.searchableText.localizedCaseInsensitiveContains(trimmedQuery) }
+        let matches = projectNotes.filter { $0.searchableText.localizedCaseInsensitiveContains(trimmedQuery) }
+        return ResearchSorting.sortedNotes(matches,
+                                           field: model.settings.researchSortField,
+                                           ascending: model.settings.researchSortAscending)
+    }
+
+    private var sortHelpText: String {
+        let field = model.settings.researchSortField
+        let direction = model.settings.researchSortAscending ? L("升序") : L("降序")
+        return LF("排序方式：%@（%@）", field.displayName, direction)
     }
 
     private var treeRows: [TreeRow] {
@@ -649,7 +659,9 @@ struct ResearchSidebarView: View {
                     walk(folder, depth: depth + 1)
                 }
             }
-            let docs = (notesByFolder[parent] ?? []).sorted { $0.createdAt > $1.createdAt }
+            let docs = ResearchSorting.sortedNotes(notesByFolder[parent] ?? [],
+                                                   field: model.settings.researchSortField,
+                                                   ascending: model.settings.researchSortAscending)
             for note in docs {
                 rows.append(TreeRow(id: "note:" + note.id, content: .note(note), depth: depth))
             }
@@ -706,6 +718,19 @@ struct ResearchSidebarView: View {
                 .help(L("新建文件夹"))
 
                 Spacer(minLength: 0)
+
+                Button { sortPanelVisible.toggle() } label: {
+                    SidebarFooterIcon(systemName: "arrow.up.arrow.down",
+                                      active: sortPanelVisible,
+                                      disabled: model.currentResearch == nil)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.currentResearch == nil)
+                .help(sortHelpText)
+                .popover(isPresented: $sortPanelVisible, arrowEdge: .top) {
+                    ResearchSortPanel(isPresented: $sortPanelVisible)
+                        .environmentObject(model)
+                }
 
                 Button { model.openTrashPanel(tab: .research) } label: {
                     SidebarFooterIcon(systemName: "trash", badge: model.trashedNotes.count)
@@ -818,7 +843,7 @@ struct ResearchSidebarView: View {
                                 isRenaming: renamingFolderPath == path,
                                 renamingText: $folderRenameText,
                                 onToggle: { toggleCollapse(path) },
-                                onSelect: { model.selectResearchFolder(path) },
+                                onSelect: { model.openResearchFolder(path) },
                                 onBeginRename: {
                                     folderRenameText = Self.lastComponent(of: path)
                                     renamingFolderPath = path
@@ -881,8 +906,12 @@ struct ResearchSidebarView: View {
     }
 
     private func isFolderSelected(_ path: String) -> Bool {
+        if model.isNoteGroupSession, model.noteSessionFolder == path { return true }
         guard model.currentResearchFolder == path else { return false }
-        if model.isNoteWorkspace, (model.noteDraft?.folder ?? "") == path { return false }
+        if model.isNoteWorkspace {
+            if model.noteSessionFolder != nil { return false }
+            if (model.noteDraft?.folder ?? "") == path { return false }
+        }
         return true
     }
 
@@ -1023,7 +1052,7 @@ struct ResearchFolderRow: View {
             onSelect()
         }
         .onHover { hovering = $0 }
-        .help(L("资料文件夹 · 右键可新建、重命名或删除；双击可直接改名"))
+        .help(L("资料文件夹 · 点击合并显示其中全部资料；右键可新建、重命名或删除；双击可直接改名"))
         .draggable("ai-folder:\(path)") {
             HStack(spacing: 5) {
                 Image(systemName: "folder.fill")
@@ -1040,6 +1069,8 @@ struct ResearchFolderRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 5))
         }
         .contextMenu {
+            Button(L("连续显示全部资料")) { model.openResearchFolder(path) }
+            Divider()
             Button(L("新建读书笔记")) { onNewNote(.reading) }
             Button(L("新建日常笔记")) { onNewNote(.daily) }
             Button(L("收录内容")) { onNewNote(.clip) }
@@ -1066,8 +1097,7 @@ struct NoteRow: View {
     @State private var hovering = false
 
     private var isSelected: Bool {
-        if case .note(let id) = model.workspace, id == note.id { return true }
-        return false
+        model.isNoteRowSelected(note.id)
     }
 
     /// 把搜索命中的字用主题强调色与底色标出。
@@ -1128,7 +1158,14 @@ struct NoteRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? model.theme.selection : (hovering ? model.theme.selection.opacity(0.4) : Color.clear)))
         .contentShape(Rectangle())
-        .onTapGesture { model.openNote(id: note.id) }
+        .onTapGesture {
+            let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.contains(.command) || flags.contains(.shift) {
+                model.toggleResearchNoteSelection(note.id)
+            } else {
+                model.openNote(id: note.id)
+            }
+        }
         .onHover { hovering = $0 }
         .draggable("ai-note:\(note.id)") {
             HStack(spacing: 5) {
@@ -1146,6 +1183,10 @@ struct NoteRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 5))
         }
         .contextMenu {
+            Button(L("与所选资料合并显示（⌘/⇧ 点选）")) {
+                model.toggleResearchNoteSelection(note.id)
+            }
+            Divider()
             Button(L("作为上下文发给 AI")) {
                 model.addNoteContext(noteID: note.id)
                 model.revealAIPanel()

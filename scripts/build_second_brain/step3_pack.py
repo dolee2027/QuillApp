@@ -27,6 +27,34 @@ RE_IMG_LINE = re.compile(r"^!\[.*?\]\((.+?)\)\s*$")
 RE_MD_BOLD_ITAL = re.compile(r"\*\*(.+?)\*\*|\*(.+?)\*")
 RE_LIST_BULLET = re.compile(r"^[-*•]\s+")
 RE_LIST_ORDERED = re.compile(r"^\d+[.、)]\s*")
+PUA_RE = re.compile(r"[\uF000-\uF0FF]")
+# 行首的项目符号/缺字占位（与 Quill 内容整理保持一致的清理口径）
+LEAD_SYMBOL_RE = re.compile(r"^[" + re.escape("⁃❖•§¡¿●○■□▯▪◦·") + r"]+\s*")
+RE_DOUBLE_NUMBER = re.compile(r"^(\d{1,2})[.)、]\s*(\d{1,2})[.)、]\s*(?=[\u4e00-\u9fffA-Za-z])")
+
+
+def clean_import_line(line, preserve_leading=False):
+    """防御性清理：PUA 缺字符号、缺字方框、行首项目符号、行首双编号。
+
+    preserve_leading=True 时保留行首全角空格（Word 版编号的层级缩进）。
+    """
+    prefix = ""
+    if preserve_leading:
+        m_lead = re.match(r"^[\u3000]+", line)
+        if m_lead:
+            prefix = m_lead.group(0)
+            line = line[len(prefix):]
+    line = PUA_RE.sub(" ", line)
+    line = line.replace("\uFFFD", " ").replace("□", " ").replace("▯", " ")
+    line = line.strip()
+    if not line:
+        return ""
+    m = RE_DOUBLE_NUMBER.match(line)
+    if m:
+        line = line[m.start(2):]
+    line = LEAD_SYMBOL_RE.sub("", line).strip()
+    line = re.sub(r" {2,}", " ", line)
+    return prefix + line
 
 
 def parse_frontmatter(text):
@@ -92,8 +120,12 @@ def image_dimensions(path):
     raise ValueError(f"无法读取图片尺寸：{path}")
 
 
-def md_to_paragraphs(body, note_id):
-    """原子 md 正文 → RichDoc 段落数组。"""
+def md_to_paragraphs(body, note_id, preserve_numbering=False):
+    """原子 md 正文 → RichDoc 段落数组。
+
+    preserve_numbering=True 时：有序编号保留为正文文本（含前导全角空格层级缩进），
+    不转成自动编号的 ordered 样式（避免跨层级编号被重排／丢失）。
+    """
     paragraphs = []
     para_idx = 0
     ordered_idx = 0
@@ -109,10 +141,10 @@ def md_to_paragraphs(body, note_id):
         para_idx += 1
 
     for raw in body.splitlines():
-        line = raw.rstrip()
-        if not line.strip():
+        line = clean_import_line(raw.rstrip(), preserve_leading=preserve_numbering)
+        if not line:
             continue
-        if line.strip() == "## 正文":
+        if line == "## 正文":
             continue  # 原子 md 的节标记，不是正文内容
         m = RE_IMG_LINE.match(line.strip())
         if m:
@@ -134,13 +166,13 @@ def md_to_paragraphs(body, note_id):
         if RE_LIST_BULLET.match(line):
             add("bullet", parse_runs(RE_LIST_BULLET.sub("", line, count=1)))
             continue
-        if RE_LIST_ORDERED.match(line):
+        if RE_LIST_ORDERED.match(line) and not preserve_numbering:
             ordered_idx = ordered_idx + 1 if prev_was_ordered else 1
             prev_was_ordered = True
             add("ordered", parse_runs(RE_LIST_ORDERED.sub("", line, count=1)))
             continue
         prev_was_ordered = False
-        add("body", parse_runs(line.strip()))
+        add("body", parse_runs(line))
 
     if not paragraphs:
         add("body", [{"text": ""}])
@@ -172,6 +204,7 @@ def main():
                               year=parts[0] if parts else "",
                               cat=parts[1] if len(parts) > 1 else C.CAT_PENDING,
                               created=fm.get("created", "1970-01-01T00:00:00Z"),
+                              numbering=fm.get("numbering", ""),
                               body=body, used_images=[]))
     if not notes:
         print("没有原子笔记，请先运行 step1/step2。")
@@ -190,7 +223,8 @@ def main():
 
     # sections/*.qwdoc.json + 收集图片引用
     for n in sorted(notes, key=lambda x: x["id"]):
-        paragraphs = md_to_paragraphs(n["body"], n["id"])
+        paragraphs = md_to_paragraphs(n["body"], n["id"],
+                                      preserve_numbering=(n.get("numbering") == "preserve"))
         # 把图片文件名补全为引用并记录
         for p in paragraphs:
             if "image" in p:

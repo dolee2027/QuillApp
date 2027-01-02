@@ -1715,24 +1715,12 @@ final class CompositionTextView: NSTextView {
                ns.paragraphRange(for: NSRange(location: charIndex, length: 0)).location == charIndex,
                let sid = attrs[.qwSectionID] as? String,
                let title = self.volumeLabels[sid],
-               let firstSID = storage.attribute(.qwSectionID, at: 0, effectiveRange: nil) as? String,
-               sid != firstSID {
+               let previousSID = storage.attribute(.qwSectionID, at: charIndex - 1, effectiveRange: nil) as? String,
+               previousSID != sid {
                 let lineInView = lineRect.offsetBy(dx: origin.x, dy: origin.y)
-                let y = lineInView.minY - 10
-                let x = origin.x
-                let w = textContainer.size.width
-                self.qwTheme.nsHairline.setFill()
-                NSBezierPath(rect: NSRect(x: x, y: y, width: w, height: 1)).fill()
-                let labelAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-                    .foregroundColor: self.qwTheme.nsSecondaryText
-                ]
-                let label = " \(title) " as NSString
-                let size = label.size(withAttributes: labelAttrs)
-                let labelX = x + (w - size.width) / 2
-                self.qwTheme.nsEditorBackground.setFill()
-                NSBezierPath(rect: NSRect(x: labelX - 6, y: y - 6, width: size.width + 12, height: 14)).fill()
-                label.draw(at: NSPoint(x: labelX, y: y - 4), withAttributes: labelAttrs)
+                let usedInView = usedRect.offsetBy(dx: origin.x, dy: origin.y)
+                self.drawVolumeSeparator(title: title, lineRect: lineInView, usedRect: usedInView,
+                                         origin: origin, containerWidth: textContainer.size.width)
             }
             if AttributedCodec.style(from: attrs) == .quote {
                 let lineInView = lineRect.offsetBy(dx: origin.x, dy: origin.y)
@@ -1748,6 +1736,86 @@ final class CompositionTextView: NSTextView {
             qwTheme.nsAccent.withAlphaComponent(0.035).setFill()
             NSBezierPath(rect: highlight).fill()
         }
+    }
+
+    /// 合并显示时两篇文档（卷 / 小节 / 资料）之间的轻分隔：
+    /// 居中题名，两侧是向外渐隐的细线，题名前缀一枚极小的强调色菱形。
+    /// 写作侧与资料侧共用同一绘制，保证视觉一致。
+    private func drawVolumeSeparator(title: String, lineRect: NSRect, usedRect: NSRect,
+                                     origin: NSPoint, containerWidth: CGFloat) {
+        guard containerWidth > 40 else { return }
+        // TextKit 把段前留白算进首个行片段的高度里，真正的文字位于 usedRect。
+        // 分隔线画在「行片段顶 → 文字顶」的留白正中，即前一篇末尾与后一篇开头之间。
+        let gap = usedRect.minY - lineRect.minY
+        let centerY = gap > 4 ? lineRect.minY + gap * 0.5 : usedRect.minY - 16
+        let x0 = origin.x
+        let x1 = origin.x + containerWidth
+        let centerX = (x0 + x1) * 0.5
+
+        let labelFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+        let labelStyle = NSMutableParagraphStyle()
+        labelStyle.alignment = .center
+        labelStyle.lineBreakMode = .byTruncatingTail
+        let labelAttrs: [NSAttributedString.Key: Any] = [
+            .font: labelFont,
+            .foregroundColor: qwTheme.nsSecondaryText,
+            .kern: 0.35,
+            .paragraphStyle: labelStyle,
+        ]
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed as NSString
+        let rawLabelWidth = trimmed.isEmpty ? 0 : label.size(withAttributes: labelAttrs).width
+        let maxLabelWidth = max(40, min(containerWidth - 96, 340))
+        let labelWidth = min(rawLabelWidth, maxLabelWidth)
+        let ornamentDiameter: CGFloat = trimmed.isEmpty ? 0 : 9
+        let ornamentGap: CGFloat = trimmed.isEmpty ? 0 : 5
+        let groupWidth = ornamentDiameter + ornamentGap + labelWidth
+        let groupMinX = centerX - groupWidth * 0.5
+
+        let hairline = qwTheme.nsHairline
+        let clear = hairline.withAlphaComponent(0)
+        let lineGap: CGFloat = trimmed.isEmpty ? 10 : 14
+        let leftEnd = groupMinX - lineGap
+        let rightStart = groupMinX + groupWidth + lineGap
+        let leftWidth = max(0, leftEnd - x0)
+        let rightWidth = max(0, x1 - rightStart)
+        if leftWidth > 1, let gradient = NSGradient(starting: clear, ending: hairline) {
+            gradient.draw(in: NSRect(x: x0, y: centerY, width: leftWidth, height: 1), angle: 0)
+        } else if leftWidth > 1 {
+            hairline.setFill()
+            NSBezierPath(rect: NSRect(x: x0, y: centerY, width: leftWidth, height: 1)).fill()
+        }
+        if rightWidth > 1, let gradient = NSGradient(starting: hairline, ending: clear) {
+            gradient.draw(in: NSRect(x: rightStart, y: centerY, width: rightWidth, height: 1), angle: 0)
+        } else if rightWidth > 1 {
+            hairline.setFill()
+            NSBezierPath(rect: NSRect(x: rightStart, y: centerY, width: rightWidth, height: 1)).fill()
+        }
+
+        let accent = qwTheme.nsAccent.withAlphaComponent(qwTheme.isDark ? 0.62 : 0.5)
+        if trimmed.isEmpty {
+            drawSeparatorDiamond(center: NSPoint(x: centerX, y: centerY), radius: 2.6, color: accent)
+        } else {
+            drawSeparatorDiamond(center: NSPoint(x: groupMinX + ornamentDiameter * 0.5, y: centerY),
+                                 radius: 2.3, color: accent)
+            let lineHeight = ceil(labelFont.ascender - labelFont.descender)
+            let labelRect = NSRect(x: groupMinX + ornamentDiameter + ornamentGap,
+                                   y: centerY - lineHeight * 0.5,
+                                   width: labelWidth,
+                                   height: lineHeight + 1)
+            label.draw(in: labelRect, withAttributes: labelAttrs)
+        }
+    }
+
+    private func drawSeparatorDiamond(center: NSPoint, radius: CGFloat, color: NSColor) {
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: center.x, y: center.y + radius))
+        path.line(to: NSPoint(x: center.x + radius, y: center.y))
+        path.line(to: NSPoint(x: center.x, y: center.y - radius))
+        path.line(to: NSPoint(x: center.x - radius, y: center.y))
+        path.close()
+        color.setFill()
+        path.fill()
     }
 
     /// TextKit 1 的 NSTextView 不会为 `NSTextList` 自动绘制标记，这里按段落样式自行绘制

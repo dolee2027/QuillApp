@@ -119,7 +119,7 @@ struct AIPanelHeader: View {
 
     private var docLabel: String {
         if model.isNoteWorkspace {
-            return model.noteDraft?.displayTitle ?? "资料"
+            return model.noteWorkspaceTitle
         }
         return model.currentSectionTitle.isEmpty ? L("未选择小节") : model.currentSectionTitle
     }

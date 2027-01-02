@@ -93,7 +93,7 @@ public enum MarkdownImporter {
 
     private static func parseMarkdown(_ text: String, defaultTitle: String,
                                       imageResolver: ImageResolver? = nil) -> Result {
-        var source = normalizeNewlines(text)
+        var source = normalizeImportNoise(normalizeNewlines(text))
         // 仅在提供图片钩子时做语法归一：Obsidian wiki 嵌入与 HTML <img> → 标准 ![](...)。
         if imageResolver != nil {
             source = normalizeImageSyntax(source)
@@ -418,6 +418,98 @@ public enum MarkdownImporter {
 
     private static func normalizeNewlines(_ text: String) -> String {
         text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    /// 导入期无损归一化：处理 PDF/电子书转出 Markdown 最常见的确定性噪声。
+    /// 只做有把握的动作：行尾空白、全角/不换行空格、3+ 连续空行，以及「孤立编号行 + 下一行正文」断行。
+    private static func normalizeImportNoise(_ text: String) -> String {
+        var lines: [(text: String, fenced: Bool)] = []
+        var inFence = false
+        var blankRun = 0
+        for raw in text.components(separatedBy: "\n") {
+            let line = raw.replacingOccurrences(of: "\u{00A0}", with: " ")
+                          .replacingOccurrences(of: "\u{3000}", with: " ")
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                inFence.toggle()
+                lines.append((trimmed, true))
+                blankRun = 0
+                continue
+            }
+            if inFence {
+                lines.append((line, true))
+                blankRun = 0
+                continue
+            }
+            if trimmed.isEmpty {
+                blankRun += 1
+                if blankRun <= 1 { lines.append(("", false)) }
+                continue
+            }
+            blankRun = 0
+            lines.append((compactSpaces(trimmed), false))
+        }
+
+        var merged: [String] = []
+        var index = 0
+        while index < lines.count {
+            let entry = lines[index]
+            if !entry.fenced, let marker = bareListMarker(entry.text) {
+                var nextIndex = index + 1
+                var blanks = 0
+                while nextIndex < lines.count, !lines[nextIndex].fenced, lines[nextIndex].text.isEmpty {
+                    blanks += 1
+                    nextIndex += 1
+                }
+                if blanks <= 2, nextIndex < lines.count, !lines[nextIndex].fenced,
+                   canAttachContinuation(lines[nextIndex].text, to: marker) {
+                    merged.append("\(marker) \(lines[nextIndex].text)")
+                    index = nextIndex + 1
+                    continue
+                }
+            }
+            merged.append(entry.text)
+            index += 1
+        }
+        return merged.joined(separator: "\n")
+    }
+
+    private static func compactSpaces(_ line: String) -> String {
+        var result = ""
+        var previousWasSpace = false
+        for ch in line {
+            if ch == " " {
+                if !previousWasSpace { result.append(ch) }
+                previousWasSpace = true
+            } else {
+                result.append(ch)
+                previousWasSpace = false
+            }
+        }
+        return result
+    }
+
+    /// 只含编号、不含内容的行，如 `2.`、`1)`、`(3)`、`①`。
+    private static let bareListMarkerPattern = try! NSRegularExpression(
+        pattern: "^\\d{1,3}[.)、]$|^\\(\\d{1,3}\\)$|^（\\d{1,3}）$|^[①②③④⑤⑥⑦⑧⑨⑩]$")
+
+    private static func bareListMarker(_ line: String) -> String? {
+        let range = NSRange(line.startIndex..., in: line)
+        guard bareListMarkerPattern.firstMatch(in: line, options: [], range: range) != nil else { return nil }
+        return line
+    }
+
+    private static func canAttachContinuation(_ continuation: String, to marker: String) -> Bool {
+        guard !continuation.isEmpty else { return false }
+        if continuation.hasPrefix("#") || continuation.hasPrefix(">") || continuation.hasPrefix("```")
+            || continuation.hasPrefix("~~~") || isHorizontalRule(continuation) { return false }
+        if continuation.hasPrefix("![") || continuation.hasPrefix("![[")
+            || continuation.hasPrefix("<img") { return false }
+        // 下一个编号行是平级或新的列表项，不吞并。
+        if parseListLine(continuation) != nil { return false }
+        // 完全由符号/标点构成的噪点不接上。
+        let meaningful = continuation.filter { $0.isLetter || $0.isNumber }
+        return !meaningful.isEmpty
     }
 
     private static func defaultTitle(from fileName: String) -> String {

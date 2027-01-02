@@ -187,6 +187,38 @@ struct ResearchImportTests {
         #expect(reloaded.contains(where: { $0.id == own.id }))
     }
 
+    @Test func mergeImportTidiesImportedContentByDefaultAndCanOptOut() throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try makeSource(root: root)
+        let dirty = "作者：格伦.阿诺德 2016 年9 月6 日1. 序言：? 做企业分析师。（企业视角）? 做功课。2. 投资原则：? 克制感情。"
+        try source.store.saveRichDoc(RichDoc.fromPlainText(dirty), id: source.note.id,
+                                     project: source.library.id, folder: source.note.folder)
+
+        let target = try WorkStore.create(in: root, name: "整理导入测试")
+        let layout = LibraryLayout(workPackage: try #require(target.packageURL))
+        let store = ResearchStore(layout: layout)
+        let own = Note(title: "原有资料", project: try store.loadLibrary().id,
+                       folder: "私人", body: " 保留  原样  ")
+        _ = try store.save(own)
+
+        _ = try store.importAndMerge(from: source.package, mountFolderName: "外脑")
+        let imported = try #require(store.loadRichDoc(id: source.note.id))
+        #expect(!imported.plainText.contains("? "))
+        #expect(imported.paragraphs.count == 2)
+        #expect(store.load(id: own.id)?.bodyText == "保留  原样")
+
+        let optOut = try WorkStore.create(in: root, name: "不整理测试")
+        let optOutLayout = LibraryLayout(workPackage: try #require(optOut.packageURL))
+        let optOutStore = ResearchStore(layout: optOutLayout)
+        _ = try optOutStore.save(Note(title: "占位", project: try optOutStore.loadLibrary().id,
+                                      folder: "", body: "占位"))
+        _ = try optOutStore.importAndMerge(from: source.package, mountFolderName: "外脑",
+                                           tidyContent: false)
+        let untouched = try #require(optOutStore.loadRichDoc(id: source.note.id))
+        #expect(untouched.plainText == dirty)
+    }
+
     @Test func consolidatesMultipleLibrariesIntoOneAndBacksUpExtras() throws {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }

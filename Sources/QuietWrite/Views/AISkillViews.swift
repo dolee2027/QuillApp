@@ -112,10 +112,7 @@ struct AIPlusMenuView: View {
 
     private var sectionContextTitle: String {
         if model.isNoteWorkspace {
-            if let note = model.noteDraft {
-                return LF("当前资料 · %@", note.displayTitle)
-            }
-            return L("当前资料")
+            return LF("当前资料 · %@", model.noteWorkspaceTitle)
         }
         return model.currentSectionTitle.isEmpty ? L("当前小节") : LF("当前小节 · %@", model.currentSectionTitle)
     }

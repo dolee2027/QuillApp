@@ -405,7 +405,7 @@ enum AttributedCodec {
     private static func addVolumeSpacing(to attrs: inout [NSAttributedString.Key: Any], settings: AppSettings) {
         guard let ps = attrs[.paragraphStyle] as? NSParagraphStyle else { return }
         let mutable = ps.mutableCopy() as! NSMutableParagraphStyle
-        mutable.paragraphSpacingBefore = max(mutable.paragraphSpacingBefore, CGFloat(settings.fontSize) * 2.6)
+        mutable.paragraphSpacingBefore = max(mutable.paragraphSpacingBefore, CGFloat(settings.fontSize) * 3.0)
         attrs[.paragraphStyle] = mutable
     }
 

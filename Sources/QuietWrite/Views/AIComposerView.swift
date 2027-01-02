@@ -626,10 +626,10 @@ struct AIComposerView: View {
                 }
             }
             if matches(L("当前小节")) {
-                if model.isNoteWorkspace, let note = model.noteDraft {
+                if model.isNoteWorkspace {
                     items.append(PopupItem(id: "ctx-section-note",
                                            symbolName: "doc.text",
-                                           title: LF("当前资料 · %@", note.displayTitle),
+                                           title: LF("当前资料 · %@", model.noteWorkspaceTitle),
                                            subtitle: L("实时引用这份资料的正文")) {
                         stripMention()
                         model.addCurrentSectionContext()

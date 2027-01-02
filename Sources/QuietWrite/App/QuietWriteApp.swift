@@ -134,6 +134,33 @@ struct QuietWriteCommands: Commands {
             }
             .keyboardShortcut("f", modifiers: [.command])
             .disabled(!model.canEditWritingDocument)
+
+            Divider()
+            Menu(L("文本整理")) {
+                Button(L("一键基础整理")) { model.tidyCurrentNote(.tidyAll) }
+                    .disabled(!model.canTidyCurrentNote)
+                Button(L("批量整理全部资料…")) { model.tidyAllResearchNotes() }
+                    .disabled(model.notes.isEmpty)
+                Divider()
+                Button(L("合并多余空行")) { model.tidyCurrentNote(.collapseBlankLines) }
+                    .disabled(!model.canTidyCurrentNote)
+                Button(L("清理多余空格")) { model.tidyCurrentNote(.normalizeSpacing) }
+                    .disabled(!model.canTidyCurrentNote)
+                Button(L("修复断行与编号")) { model.tidyCurrentNote(.rejoinBrokenLines) }
+                    .disabled(!model.canTidyCurrentNote)
+                Button(L("拆分并列编号")) { model.tidyCurrentNote(.splitInlineNumberedItems) }
+                    .disabled(!model.canTidyCurrentNote)
+                Button(L("清理导出残留")) { model.tidyCurrentNote(.cleanArtifacts) }
+                    .disabled(!model.canTidyCurrentNote)
+                Divider()
+                Button(L("撤销上次整理")) { model.undoLastContentTidy() }
+                    .disabled(!model.hasContentTidyBackup())
+                Divider()
+                Button(L("AI 深度整理…")) { model.startAIContentTidy() }
+                    .disabled(!model.canTidyCurrentNote)
+                Button(L("应用 AI 整理结果")) { model.applyAIContentTidyResult() }
+                    .disabled(!model.canApplyAIContentTidyResult)
+            }
         }
 
         CommandMenu("写作") {

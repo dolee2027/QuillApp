@@ -57,8 +57,8 @@ def classify(title, kind, part, override):
     for kw in C.TECH_KEYWORDS:
         if kw in title:
             return C.CAT_STUDY, f"技术词「{kw}」"
-    if kind == "note" and not part:
-        return C.CAT_THOUGHT, "NOTE 默认归心得笔记（原属心海泛花）"
+    if kind == "note" and (not part or part not in C.PART_MAP):
+        return C.CAT_THOUGHT, "NOTE 默认归心得笔记"
     if part and part in C.PART_MAP:
         return C.PART_MAP[part], f"部分「{part}」映射"
     return C.CAT_PENDING, "未命中规则"

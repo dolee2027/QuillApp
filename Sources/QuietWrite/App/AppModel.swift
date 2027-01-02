@@ -93,6 +93,17 @@ final class AppModel: ObservableObject {
     @Published var notes: [Note] = []
     @Published var noteDraft: Note?
     @Published var noteDraftDirty = false
+    /// 资料编辑器当前呈现的资料 ID：单条时只有一个，合并显示（文件夹 / 多选）时为多条。
+    @Published var noteSessionIDs: [String] = []
+    /// 合并显示来自文件夹时的文件夹名；多选资料时为空。
+    @Published var noteSessionTitle: String?
+    /// 合并显示来自文件夹时的文件夹路径，用于侧栏高亮该文件夹。
+    @Published var noteSessionFolder: String?
+    /// 资料栏多选中被选中的资料 ID（与合并显示的来源对应）。
+    @Published var researchSelectedNoteIDs: [String] = []
+    /// 合并会话中各条资料的最新正文；用于拆回各自文件与判断哪些需要落盘。
+    var noteSessionDocs: [String: RichDoc] = [:]
+    var noteSessionBaseline: [String: RichDoc] = [:]
 
     // MARK: - 资料区
     @Published var researchProjects: [ResearchProjectInfo] = []
@@ -300,6 +311,9 @@ final class AppModel: ObservableObject {
     @Published var externalCitationDetail: ExternalCitationDetail? = nil
 
     var currentSessionIDs: [String] = []
+    /// AI 深度整理的最近一次请求：用于把逐段对齐的回复安全应用回原资料。
+    var aiTidyNoteID: String? = nil
+    var aiTidyMessageBaseline = 0
     private var snapshotTakenThisSession = false
     private var didStart = false
     private var queryEmbeddingCache: [String: [Float]] = [:]
@@ -559,6 +573,41 @@ final class AppModel: ObservableObject {
         return false
     }
 
+    /// 资料区是否处于多条资料合并显示（Scrivenings）。
+    var isNoteGroupSession: Bool {
+        isNoteWorkspace && noteSessionIDs.count > 1
+    }
+
+    /// 当前资料工作区在标题栏 / 导出名 / AI 面板中显示的名称。
+    var noteWorkspaceTitle: String {
+        if isNoteGroupSession {
+            if let title = noteSessionTitle, !title.isEmpty {
+                return LF("%@（%d 条资料）", title, noteSessionIDs.count)
+            }
+            return LF("%d 条资料", noteSessionIDs.count)
+        }
+        return noteDraft?.displayTitle ?? "资料"
+    }
+
+    private func clearNoteSessionState() {
+        noteSessionIDs = []
+        noteSessionTitle = nil
+        noteSessionFolder = nil
+        noteSessionDocs = [:]
+        noteSessionBaseline = [:]
+        researchSelectedNoteIDs = []
+    }
+
+    /// 资料栏某一行是否应显示选中态（合并显示来自文件夹时只高亮文件夹）。
+    func isNoteRowSelected(_ noteID: String) -> Bool {
+        guard isNoteWorkspace else { return false }
+        if isNoteGroupSession {
+            if noteSessionFolder != nil { return false }
+            return noteSessionIDs.contains(noteID)
+        }
+        return noteDraft?.id == noteID
+    }
+
     func applySettings(_ newSettings: AppSettings) {
         let old = settings
         guard newSettings != old else { return }
@@ -783,6 +832,7 @@ final class AppModel: ObservableObject {
         noteDraft = nil
         selectedNoteID = nil
         noteDraftDirty = false
+        clearNoteSessionState()
         indexService = nil
         indexStats = nil
         indexMessage = ""
@@ -845,17 +895,21 @@ final class AppModel: ObservableObject {
 
     /// 把来源工程的资料库导入当前工程：资料库为空时整体复制；已有内容时合并挂载到指定文件夹下。
     @discardableResult
-    func importResearchLibrary(from sourceWorkID: String, mountFolderName: String? = nil) -> Bool {
+    func importResearchLibrary(from sourceWorkID: String, mountFolderName: String? = nil,
+                               tidyOnImport: Bool = true) -> Bool {
         guard let source = works.first(where: { $0.id == sourceWorkID }), let sourceURL = source.packageURL else {
             statusText = L("请选择一个来源工程")
             return false
         }
-        return importResearchLibrary(fromPackageURL: sourceURL, mountFolderName: mountFolderName)
+        return importResearchLibrary(fromPackageURL: sourceURL,
+                                     mountFolderName: mountFolderName,
+                                     tidyOnImport: tidyOnImport)
     }
 
     /// 同上，但来源可以是文库之外的任意工程包路径（文件对话框选择的）。
     @discardableResult
-    func importResearchLibrary(fromPackageURL sourceURL: URL, mountFolderName: String? = nil) -> Bool {
+    func importResearchLibrary(fromPackageURL sourceURL: URL, mountFolderName: String? = nil,
+                               tidyOnImport: Bool = true) -> Bool {
         guard let current = currentWork, let targetURL = current.packageURL else {
             statusText = L("请先打开一个工程")
             return false
@@ -869,16 +923,24 @@ final class AppModel: ObservableObject {
             if wantsMerge {
                 let mount = (mountFolderName ?? L("外脑")).trimmingCharacters(in: .whitespacesAndNewlines)
                 let layout = LibraryLayout(workPackage: targetURL)
-                let used = try ResearchStore(layout: layout).importAndMerge(from: sourceURL,
-                                                                            mountFolderName: mount)
+                let store = ResearchStore(layout: layout)
+                let used = try store.importAndMerge(from: sourceURL,
+                                                    mountFolderName: mount,
+                                                    tidyContent: tidyOnImport)
                 refreshNotesFromDisk()
                 statusText = LF("已把资料库合并到「%@」文件夹", used)
+                    + (tidyOnImport ? L("，并已整理导入内容") : "")
             } else {
-                let report = try WorkStore.importResearchLibrary(from: sourceURL,
-                                                                 into: LibraryLayout(workPackage: targetURL))
+                let layout = LibraryLayout(workPackage: targetURL)
+                let report = try WorkStore.importResearchLibrary(from: sourceURL, into: layout)
+                var tidied = 0
+                if tidyOnImport, let dir = layout.researchProjectDirs().first {
+                    tidied = ResearchStore(layout: layout).tidyLibraryContent(in: dir)
+                }
                 currentResearchID = ""
                 refreshNotesFromDisk()
                 statusText = LF("已导入资料库「%@」", report.libraryName)
+                    + (tidied > 0 ? LF("，并整理 %d 条内容", tidied) : "")
             }
             Task { await rebuildIndex() }
             return true
@@ -1247,6 +1309,7 @@ final class AppModel: ObservableObject {
             noteDraft = nil
             selectedNoteID = nil
             noteDraftDirty = false
+            clearNoteSessionState()
             renamingNodeID = nil
             snapshotTakenThisSession = false
             citationPanelCategory = nil
@@ -1344,8 +1407,9 @@ final class AppModel: ObservableObject {
     var currentNoteBreadcrumb: String {
         guard let draft = noteDraft else { return "资料" }
         var parts = ["资料", researchProjectName(draft.project)]
-        if !draft.folder.isEmpty { parts.append(draft.folder) }
-        parts.append(draft.displayTitle)
+        if let folder = noteSessionFolder, !folder.isEmpty { parts.append(folder) }
+        else if !draft.folder.isEmpty { parts.append(draft.folder) }
+        parts.append(isNoteGroupSession ? LF("%d 条资料", noteSessionIDs.count) : draft.displayTitle)
         return parts.joined(separator: " / ")
     }
 
@@ -1569,7 +1633,7 @@ final class AppModel: ObservableObject {
     }
 
     private     var currentExportName: String {
-        if isNoteWorkspace { return noteDraft?.displayTitle ?? "资料" }
+        if isNoteWorkspace { return isNoteGroupSession ? noteWorkspaceTitle : (noteDraft?.displayTitle ?? "资料") }
         return currentBreadcrumb.components(separatedBy: " / ").last.map {
             $0.isEmpty ? (currentProject?.name ?? L("正文")) : $0
         } ?? (currentProject?.name ?? L("正文"))
@@ -1709,7 +1773,9 @@ final class AppModel: ObservableObject {
             selectSection(id)
         } else {
             let ids = OutlineTree.sectionIDs(in: node.children)
-            openSession(sectionIDs: ids, selected: id)
+            let labels = sectionLabels(for: ids)
+            volumeLabelsBySection = labels
+            openSession(sectionIDs: ids, selected: id, volumeLabels: labels)
         }
     }
 
@@ -1719,17 +1785,26 @@ final class AppModel: ObservableObject {
         guard !unique.isEmpty else { return }
         selectedBinderNodes = unique
         var sections: [String] = []
-        var labels: [String: String] = [:]
         for id in unique {
             guard let node = node(id: id) else { continue }
             let sids = node.kind == .section ? [id] : OutlineTree.sectionIDs(in: node.children)
-            for (idx, sid) in sids.enumerated() where !sections.contains(sid) {
+            for sid in sids where !sections.contains(sid) {
                 sections.append(sid)
-                if idx == 0 { labels[sid] = node.title }
             }
         }
-        volumeLabelsBySection = labels.count > 1 ? labels : [:]
-        openSession(sectionIDs: sections, selected: unique.first, volumeLabels: volumeLabelsBySection)
+        let labels = sectionLabels(for: sections)
+        volumeLabelsBySection = labels
+        openSession(sectionIDs: sections, selected: unique.first, volumeLabels: labels)
+    }
+
+    /// 合并显示时为每篇文档准备分隔线题名（文档标题）；只有一篇时不画分隔线。
+    private func sectionLabels(for sectionIDs: [String]) -> [String: String] {
+        guard sectionIDs.count > 1 else { return [:] }
+        var labels: [String: String] = [:]
+        for sid in sectionIDs {
+            if let title = node(id: sid)?.title, !title.isEmpty { labels[sid] = title }
+        }
+        return labels
     }
 
     func selectSection(_ id: String) {
@@ -1749,6 +1824,7 @@ final class AppModel: ObservableObject {
         relatedTask?.cancel()
         citationPanelCategory = nil
         noteEditor.detach()
+        clearNoteSessionState()
         selectedNodeID = selected
         workspace = .writing
         currentSessionIDs = sectionIDs
@@ -1766,8 +1842,12 @@ final class AppModel: ObservableObject {
             sectionDocs[sid] = doc
             pairs.append((sid, doc))
         }
+        let effectiveLabels = volumeLabels.isEmpty && sectionIDs.count > 1
+            ? sectionLabels(for: sectionIDs)
+            : volumeLabels
+        volumeLabelsBySection = effectiveLabels
         let merged = Scrivenings.merge(pairs)
-        editor.present(merged: merged, sectionIDs: sectionIDs, settings: settings, theme: theme, volumeLabels: volumeLabels)
+        editor.present(merged: merged, sectionIDs: sectionIDs, settings: settings, theme: theme, volumeLabels: effectiveLabels)
         reconcileSplitWithPrimary()
         DispatchQueue.main.async { [weak self] in
             self?.editor.makeFirstResponder()
@@ -1870,7 +1950,9 @@ final class AppModel: ObservableObject {
             noteEditor.detach()
             if let sel = selectedNodeID, let node = node(id: sel) {
                 let ids = node.kind == .section ? [sel] : OutlineTree.sectionIDs(in: node.children)
-                openSession(sectionIDs: ids, selected: sel)
+                let labels = sectionLabels(for: ids)
+                volumeLabelsBySection = labels
+                openSession(sectionIDs: ids, selected: sel, volumeLabels: labels)
             } else if let first = OutlineTree.sectionIDs(in: outline).first {
                 openSession(sectionIDs: [first], selected: first)
             } else {
@@ -1904,7 +1986,9 @@ final class AppModel: ObservableObject {
                 editor.detach()
                 return
             }
-            openSession(sectionIDs: ids, selected: sel)
+            let labels = sectionLabels(for: ids)
+            volumeLabelsBySection = labels
+            openSession(sectionIDs: ids, selected: sel, volumeLabels: labels)
         } else if let first = OutlineTree.sectionIDs(in: outline).first {
             openSession(sectionIDs: [first], selected: first)
         } else {
@@ -1933,6 +2017,7 @@ final class AppModel: ObservableObject {
 
     private var currentDocumentLocation: DocumentLocation? {
         if isNoteWorkspace {
+            if isNoteGroupSession { return nil }
             if let id = noteDraft?.id ?? selectedNoteID { return .note(id) }
             return nil
         }
@@ -1985,7 +2070,7 @@ final class AppModel: ObservableObject {
             guard let id = splitSectionID, let node = node(id: id) else { return "" }
             return node.title
         case .primary:
-            if isNoteWorkspace { return noteDraft?.displayTitle ?? "" }
+            if isNoteWorkspace { return noteWorkspaceTitle }
             if let id = selectedNodeID, let node = node(id: id) { return node.title }
             return currentSessionIDs.isEmpty ? "" : L("连续编辑")
         }
@@ -1996,7 +2081,10 @@ final class AppModel: ObservableObject {
         case .split:
             return "split-\(splitSectionID ?? "")"
         case .primary:
-            if isNoteWorkspace { return "note-\(noteDraft?.id ?? selectedNoteID ?? "")" }
+            if isNoteWorkspace {
+                if isNoteGroupSession { return "note-group-\(noteSessionIDs.joined(separator: ","))" }
+                return "note-\(noteDraft?.id ?? selectedNoteID ?? "")"
+            }
             return "writing-\(selectedNodeID ?? "")-\(currentSessionIDs.joined(separator: ","))"
         }
     }
@@ -2007,7 +2095,7 @@ final class AppModel: ObservableObject {
             guard let id = splitSectionID, let node = node(id: id) else { return false }
             return node.kind == .section
         case .primary:
-            if isNoteWorkspace { return noteDraft != nil }
+            if isNoteWorkspace { return noteDraft != nil && !isNoteGroupSession }
             guard let id = selectedNodeID, currentSessionIDs == [id], let node = node(id: id) else { return false }
             return node.kind == .section
         }
@@ -2055,6 +2143,7 @@ final class AppModel: ObservableObject {
             return ids.indices.contains(idx + offset)
         case .primary:
             if isNoteWorkspace {
+                if isNoteGroupSession { return false }
                 guard let id = noteDraft?.id ?? selectedNoteID else { return false }
                 let ids = notes.filter { $0.project == currentResearchID }.map(\.id)
                 guard let idx = ids.firstIndex(of: id) else { return false }
@@ -2074,6 +2163,7 @@ final class AppModel: ObservableObject {
             selectSplitSection(ids[idx + offset])
         case .primary:
             if isNoteWorkspace {
+                if isNoteGroupSession { return }
                 guard let id = noteDraft?.id ?? selectedNoteID else { return }
                 let ids = notes.filter { $0.project == currentResearchID }.map(\.id)
                 guard let idx = ids.firstIndex(of: id), ids.indices.contains(idx + offset) else { return }
@@ -2177,6 +2267,16 @@ final class AppModel: ObservableObject {
         researchProjects.first(where: { $0.id == id })?.name ?? currentResearchName
     }
 
+    /// 切换资料栏排序字段/方向：轻量写回设置，不触发编辑器重排（仅影响显示顺序）。
+    func setResearchSort(field: ResearchSortField, ascending: Bool) {
+        guard settings.researchSortField != field || settings.researchSortAscending != ascending else { return }
+        var s = settings
+        s.researchSortField = field
+        s.researchSortAscending = ascending
+        settings = s
+        try? settingsStore.save(s)
+    }
+
     private func persistResearchSelection() {
         var s = settings
         s.lastResearchProjectID = currentResearchID
@@ -2225,6 +2325,172 @@ final class AppModel: ObservableObject {
 
     func selectResearchFolder(_ folder: String) {
         currentResearchFolder = folder
+    }
+
+    /// 点击资料文件夹：把该文件夹（含子文件夹）内的全部资料连成一篇显示。
+    func openResearchFolder(_ folder: String) {
+        let prefix = folder + "/"
+        let inFolder = notes.filter {
+            $0.project == currentResearchID && ($0.folder == folder || $0.folder.hasPrefix(prefix))
+        }
+        let sorted = ResearchSorting.sortedNotes(inFolder,
+                                                 field: settings.researchSortField,
+                                                 ascending: settings.researchSortAscending)
+        let name = folder.split(separator: "/").last.map(String.init) ?? folder
+        guard !sorted.isEmpty else {
+            currentResearchFolder = folder
+            researchSelectedNoteIDs = []
+            statusText = L("这个文件夹里还没有资料")
+            return
+        }
+        presentResearchSession(ids: sorted.map(\.id), title: name, folder: folder)
+    }
+
+    /// 资料栏 ⌘/⇧ 多选：切换一条资料是否在合并显示中。
+    func toggleResearchNoteSelection(_ id: String) {
+        var ids = researchSelectedNoteIDs
+        if ids.isEmpty, isNoteWorkspace, !isNoteGroupSession, let current = noteDraft?.id {
+            ids = [current]
+        }
+        if let idx = ids.firstIndex(of: id) {
+            ids.remove(at: idx)
+        } else {
+            ids.append(id)
+        }
+        if ids.isEmpty {
+            researchSelectedNoteIDs = []
+            return
+        }
+        selectResearchNotes(ids)
+    }
+
+    /// 多选若干资料：按当前排序连成一篇显示；只剩一条时退回单条资料。
+    func selectResearchNotes(_ ids: [String]) {
+        let unique = ids.filter { candidate in notes.contains { $0.id == candidate } }
+        guard !unique.isEmpty else { return }
+        if unique.count == 1 {
+            researchSelectedNoteIDs = []
+            openNote(id: unique[0])
+            return
+        }
+        let selectedNotes = notes.filter { unique.contains($0.id) }
+        let sorted = ResearchSorting.sortedNotes(selectedNotes,
+                                                 field: settings.researchSortField,
+                                                 ascending: settings.researchSortAscending)
+        presentResearchSession(ids: sorted.map(\.id), title: nil, folder: nil)
+    }
+
+    /// 资料合并显示时分隔线上的题名：若资料正文开头已带同名标题，就不再重复标注，只画轻线。
+    private func separatorTitle(for note: Note, doc: RichDoc) -> String {
+        let title = note.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = doc.paragraphs.first(where: {
+            $0.image == nil && $0.table == nil && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) else { return title }
+        if first.style.isHeading,
+           first.text.trimmingCharacters(in: .whitespacesAndNewlines) == title {
+            return ""
+        }
+        return title
+    }
+
+    /// 把一组资料按顺序合并呈现在资料编辑器中，每条资料之间以轻分隔线标注标题。
+    func presentResearchSession(ids: [String], title: String?, folder: String?) {
+        guard !ids.isEmpty else { return }
+        if isNoteWorkspace, noteSessionIDs == ids, noteSessionTitle == title, noteSessionFolder == folder {
+            return
+        }
+        saveEditorNow()
+        flushNoteDraftIfNeeded()
+        relatedReturnContext = nil
+        relatedActiveHitID = nil
+        relatedTask?.cancel()
+        citationPanelCategory = nil
+
+        var resolved: [Note] = []
+        var docs: [String: RichDoc] = [:]
+        var pairs: [(String, RichDoc)] = []
+        var labels: [String: String] = [:]
+        for id in ids {
+            guard var note = notes.first(where: { $0.id == id }) ?? researchStore.load(id: id) else { continue }
+            let existing = note.doc ?? researchStore.loadRichDoc(id: note.id, project: note.project, folder: note.folder)
+            let doc = existing ?? RichDoc.fromPlainText(note.bodyText)
+            note.doc = doc
+            resolved.append(note)
+            docs[id] = doc
+            pairs.append((id, doc))
+            labels[id] = separatorTitle(for: note, doc: doc)
+        }
+        guard let primary = resolved.first else { return }
+        if let idx = notes.firstIndex(where: { $0.id == primary.id }) { notes[idx].doc = primary.doc }
+        for note in resolved.dropFirst() {
+            if let idx = notes.firstIndex(where: { $0.id == note.id }) { notes[idx].doc = note.doc }
+        }
+        if !primary.project.isEmpty, researchProjects.contains(where: { $0.id == primary.project }),
+           currentResearchID != primary.project {
+            currentResearchID = primary.project
+            reloadResearchFolders()
+            persistResearchSelection()
+        }
+        if let folder {
+            currentResearchFolder = folder
+        } else {
+            currentResearchFolder = primary.folder
+        }
+        selectSidebarTab(.research, refresh: false)
+        workspace = .note(primary.id)
+        selectedNoteID = primary.id
+        noteDraft = primary
+        noteDraftDirty = false
+        noteSessionIDs = resolved.map(\.id)
+        noteSessionTitle = title
+        noteSessionFolder = folder
+        noteSessionDocs = docs
+        noteSessionBaseline = docs
+        researchSelectedNoteIDs = folder == nil ? resolved.map(\.id) : []
+        noteSaveTask?.cancel()
+
+        let projectID = researchProjects.contains(where: { $0.id == primary.project }) ? primary.project : currentResearchID
+        let assets = layout.researchAssetsDir(projectID)
+        try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        noteEditor.assetsDir = assets
+        noteEditor.present(merged: Scrivenings.merge(pairs),
+                           sectionIDs: noteSessionIDs,
+                           settings: settings,
+                           theme: theme,
+                           volumeLabels: labels.count > 1 ? labels : [:])
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isNoteWorkspace, let current = self.noteEditor.currentMerged() else { return }
+            let numbering = CitationProjection.numbering(in: current)
+            if !numbering.isEmpty { self.noteEditor.applyCitationNumbers(numbering) }
+        }
+        DispatchQueue.main.async { [weak self] in self?.noteEditor.makeFirstResponder() }
+    }
+
+    /// 从磁盘重新载入当前资料会话（批量整理 / 撤销后刷新编辑器）。
+    func reloadCurrentNoteSessionFromDisk() {
+        guard isNoteWorkspace else { return }
+        if isNoteGroupSession {
+            let ids = noteSessionIDs
+            let title = noteSessionTitle
+            let folder = noteSessionFolder
+            noteSessionIDs = []
+            presentResearchSession(ids: ids, title: title, folder: folder)
+            return
+        }
+        guard let id = noteDraft?.id ?? noteSessionIDs.first,
+              let refreshed = notes.first(where: { $0.id == id }) ?? researchStore.load(id: id),
+              let doc = refreshed.doc ?? researchStore.loadRichDoc(id: id,
+                                                                   project: refreshed.project,
+                                                                   folder: refreshed.folder) else { return }
+        noteDraft = refreshed
+        noteDraftDirty = false
+        noteSessionIDs = [id]
+        noteSessionTitle = nil
+        noteSessionFolder = nil
+        noteSessionDocs = [id: doc]
+        noteSessionBaseline = [id: doc]
+        noteEditor.present(merged: Scrivenings.merge([(id, doc)]),
+                           sectionIDs: [id], settings: settings, theme: theme)
     }
 
     /// 新建资料（读书笔记 / 日常笔记 / 收录）；默认放进当前选中的文件夹。
@@ -2321,6 +2587,7 @@ final class AppModel: ObservableObject {
                 noteDraft = nil
                 selectedNoteID = nil
                 noteDraftDirty = false
+                clearNoteSessionState()
                 returnToWriting()
             }
             refreshIndexStats()
@@ -2331,7 +2598,7 @@ final class AppModel: ObservableObject {
     }
 
     func openNote(id: String, related: Bool = false) {
-        if workspace == .note(id) { return }
+        if workspace == .note(id), !isNoteGroupSession, noteSessionTitle == nil, noteSessionFolder == nil { return }
         if !related {
             relatedReturnContext = nil
             relatedActiveHitID = nil
@@ -2340,6 +2607,7 @@ final class AppModel: ObservableObject {
         recordNavigation(to: .note(id))
         saveEditorNow()
         flushNoteDraftIfNeeded()
+        researchSelectedNoteIDs = []
         guard var note = notes.first(where: { $0.id == id }) ?? researchStore.load(id: id) else {
             statusText = L("找不到这条资料")
             return
@@ -2362,6 +2630,11 @@ final class AppModel: ObservableObject {
         selectedNoteID = id
         noteDraft = note
         noteDraftDirty = needsDocMigration
+        noteSessionIDs = [id]
+        noteSessionTitle = nil
+        noteSessionFolder = nil
+        noteSessionDocs = [id: doc]
+        noteSessionBaseline = [id: doc]
         noteSaveTask?.cancel()
 
         let projectID = researchProjects.contains(where: { $0.id == note.project }) ? note.project : currentResearchID
@@ -2463,7 +2736,25 @@ final class AppModel: ObservableObject {
 
     /// 资料编辑器的正文变化时同步更新资料的纯文本派生并延迟保存。
     private func noteEditorProduced(_ merged: MergedDoc) {
-        guard isNoteWorkspace, var draft = noteDraft else { return }
+        guard isNoteWorkspace else { return }
+        if isNoteGroupSession {
+            let numbering = CitationProjection.numbering(in: merged)
+            if !numbering.isEmpty {
+                noteEditor.applyCitationNumbers(numbering)
+            }
+            let current = noteEditor.currentMerged() ?? merged
+            let split = Scrivenings.split(current, sectionIDs: noteSessionIDs)
+            for (id, doc) in split { noteSessionDocs[id] = doc }
+            if var draft = noteDraft, let doc = split[draft.id] {
+                draft.doc = doc
+                noteDraft = draft
+            }
+            noteDraftDirty = true
+            statusText = L("正在保存…")
+            scheduleNoteSave()
+            return
+        }
+        guard var draft = noteDraft else { return }
         // 资料里的引用和项目正文一样按阅读顺序投影成 [n]（保留引用载荷）。
         let numbering = CitationProjection.numbering(in: merged)
         if !numbering.isEmpty {
@@ -2475,6 +2766,10 @@ final class AppModel: ObservableObject {
         noteDraft = draft
         noteDraftDirty = true
         statusText = L("正在保存…")
+        scheduleNoteSave()
+    }
+
+    private func scheduleNoteSave() {
         noteSaveTask?.cancel()
         noteSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
@@ -2500,6 +2795,10 @@ final class AppModel: ObservableObject {
     func saveNoteEditorNow() {
         noteSaveTask?.cancel()
         noteSaveTask = nil
+        if isNoteGroupSession {
+            saveNoteSessionNow()
+            return
+        }
         guard var draft = noteDraft, noteDraftDirty else { return }
         if isNoteWorkspace, let merged = noteEditor.currentMerged(), !merged.paragraphs.isEmpty {
             let doc = RichDoc(paragraphs: merged.paragraphs.map { $0.paragraph })
@@ -2518,6 +2817,8 @@ final class AppModel: ObservableObject {
         do {
             if let doc = draft.doc {
                 try researchStore.saveRichDoc(doc, id: draft.id, project: draft.project, folder: draft.folder)
+                noteSessionDocs[draft.id] = doc
+                noteSessionBaseline[draft.id] = doc
             }
             let saved = try researchStore.save(draft)
             noteDraft = saved
@@ -2536,6 +2837,41 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 合并显示时把编辑器内容拆回各条资料，只写入有改动的那些。
+    private func saveNoteSessionNow() {
+        guard noteDraftDirty else { return }
+        if isNoteWorkspace, let merged = noteEditor.currentMerged(), !merged.paragraphs.isEmpty {
+            let split = Scrivenings.split(merged, sectionIDs: noteSessionIDs)
+            for (id, doc) in split { noteSessionDocs[id] = doc }
+        }
+        var savedNotes: [Note] = []
+        var failed = false
+        for id in noteSessionIDs {
+            guard let doc = noteSessionDocs[id], noteSessionBaseline[id] != doc else { continue }
+            guard let idx = notes.firstIndex(where: { $0.id == id }) else { continue }
+            let note = notes[idx]
+            do {
+                try researchStore.saveRichDoc(doc, id: note.id, project: note.project, folder: note.folder)
+                noteSessionBaseline[id] = doc
+                notes[idx].doc = doc
+                savedNotes.append(notes[idx])
+            } catch {
+                failed = true
+                statusText = LF("资料保存失败：%@", error.localizedDescription)
+            }
+        }
+        if let draftID = noteDraft?.id, let idx = notes.firstIndex(where: { $0.id == draftID }) {
+            noteDraft = notes[idx]
+        }
+        guard !failed else { return }
+        noteDraftDirty = false
+        if !savedNotes.isEmpty {
+            for note in savedNotes { scheduleReindex(note: note) }
+            scheduleProjectionSync()
+            statusText = "已保存"
+        }
+    }
+
     func saveNoteDraftNow() { saveNoteEditorNow() }
 
     func flushNoteDraftIfNeeded() {
@@ -2548,6 +2884,7 @@ final class AppModel: ObservableObject {
     func renameNote(id: String, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if isNoteGroupSession { saveNoteEditorNow() }
         if noteDraft?.id == id { flushNoteDraftIfNeeded() }
         guard var note = notes.first(where: { $0.id == id }) else { return }
         note.title = trimmed
@@ -2555,6 +2892,13 @@ final class AppModel: ObservableObject {
             let saved = try researchStore.save(note)
             if let idx = notes.firstIndex(where: { $0.id == id }) { notes[idx] = saved }
             if noteDraft?.id == id { noteDraft = saved }
+            if isNoteGroupSession, noteSessionIDs.contains(id) {
+                let ids = noteSessionIDs
+                let sessionTitle = noteSessionTitle
+                let sessionFolder = noteSessionFolder
+                noteSessionIDs = []
+                presentResearchSession(ids: ids, title: sessionTitle, folder: sessionFolder)
+            }
             scheduleReindex(note: saved)
             syncCitationLabelsInProject(noteID: id, label: CitationResolver.displayLabel(for: saved))
             statusText = LF("已重命名为「%@」", trimmed)
@@ -2565,17 +2909,46 @@ final class AppModel: ObservableObject {
 
     func deleteNote(noteID: String) {
         let target = notes.first(where: { $0.id == noteID })
+        let wasGroupSession = isNoteGroupSession
+        let wasInSession = isNoteWorkspace && noteSessionIDs.contains(noteID)
+        if wasGroupSession && wasInSession { saveNoteEditorNow() }
         noteSaveTask?.cancel()
         noteSaveTask = nil
         do {
             try researchStore.moveToTrash(id: noteID, title: target?.displayTitle ?? L("未命名资料"))
             notes.removeAll { $0.id == noteID }
+            noteSessionDocs.removeValue(forKey: noteID)
+            noteSessionBaseline.removeValue(forKey: noteID)
+            researchSelectedNoteIDs.removeAll { $0 == noteID }
             try? indexService?.deleteNote(id: noteID)
             refreshIndexStats()
+            if wasGroupSession && wasInSession {
+                let remaining = noteSessionIDs.filter { $0 != noteID }
+                let sessionTitle = noteSessionTitle
+                let sessionFolder = noteSessionFolder
+                noteSessionIDs = []
+                noteDraft = nil
+                noteDraftDirty = false
+                selectedNoteID = nil
+                if remaining.isEmpty {
+                    noteSessionTitle = nil
+                    noteSessionFolder = nil
+                    noteEditor.detach()
+                    returnToWriting()
+                } else if remaining.count == 1 {
+                    presentResearchSession(ids: remaining, title: nil, folder: nil)
+                } else {
+                    presentResearchSession(ids: remaining, title: sessionTitle, folder: sessionFolder)
+                }
+                statusText = LF("已移到最近删除「%@」", target?.displayTitle ?? "资料")
+                refreshTrash()
+                return
+            }
             if selectedNoteID == noteID || workspace == .note(noteID) {
                 noteDraft = nil
                 selectedNoteID = nil
                 noteDraftDirty = false
+                clearNoteSessionState()
                 noteEditor.detach()
                 returnToWriting()
             }

@@ -106,6 +106,7 @@ public struct AISkill: Identifiable, Codable, Equatable, Sendable {
 public enum AISkillCatalog {
     public static let excerptSkillID = "builtin.organize-excerpts"
     public static let readingNotesSkillID = "builtin.organize-reading-notes"
+    public static let tidyResearchDocSkillID = "builtin.tidy-research-doc"
 
     private static let excerptInstructionZH = """
     把「目标段落」当作从电子书或阅读材料中导出的摘录来整理。只做清理与排版，绝对不得续写、扩写、补写原文没有的内容，也不得加入自己的评论、总结或观点。
@@ -149,6 +150,28 @@ public enum AISkillCatalog {
     5. Output only the organized notes entries, with no explanation or small talk.
     """
 
+    private static let tidyResearchDocInstructionZH = """
+    你在整理从 PDF/电子书导出并导入的中文读书笔记。只做排版与文字清理，严禁续写、扩写、总结、评论，也不得补写原文没有的任何内容、事实、观点、页码或书名。
+    输入按行给出原文，每一行对应原文的一个段落；输出必须与输入行数一一对应、顺序不变，空段落仍以空行占位。
+    要求：
+    1. 修复被硬换行截断的列表编号与正文：孤立的「1.」「2.」「①」应与其后同一条内容接在同一行，保持原有编号顺序。
+    2. 把同一句被 PDF 行宽切断的残行接回上一行；只有确认是新的编号、标题或自然段时才另起一行。
+    3. 清除导出残留：乱码替换符、方框占位符、页码、页眉、重复标点与多余空格；保留规范中文标点、引号与书名号。
+    4. 保留作者、书名、出版社、年份等书目信息，不改写专有名词与作者用词；明显识别错字可修正，存疑处保持原样。
+    5. 只输出与输入等行数的整理结果，不要输出 Markdown 标题、加粗、代码块、行号、解释或寒暄。
+    """
+
+    private static let tidyResearchDocInstructionEN = """
+    You are cleaning up Chinese reading notes exported from PDF/e-books and imported into a research library. Only clean up formatting and text: never continue, expand, summarize, comment on, or invent any content, facts, views, page numbers, or book titles not present in the source.
+    The input is given line by line, where each line corresponds to one paragraph of the original. Your output must have exactly the same number of lines, in the same order; keep empty paragraphs as empty lines.
+    Requirements:
+    1. Repair list numbering split by hard line breaks: an isolated "1.", "2.", or "①" should be joined with the content that follows it on the same line, keeping the original numbering order.
+    2. Rejoin fragments of the same sentence broken by PDF column/line width; start a new line only for a genuinely new number, heading, or paragraph.
+    3. Remove export artifacts: replacement characters, missing-glyph boxes, page numbers, running headers, duplicate punctuation, and excess spaces; keep standard punctuation, quotation marks, and book-title marks.
+    4. Preserve author, book title, publisher, year, proper nouns, and the author's wording; fix only obvious OCR errors and leave anything doubtful untouched.
+    5. Output only the cleaned lines with the same line count as the input. Do not output Markdown headings, bold, code fences, line numbers, explanations, or small talk.
+    """
+
     public static let builtIn: [AISkill] = [
         AISkill(id: excerptSkillID,
                 name: "整理读书摘录",
@@ -162,6 +185,12 @@ public enum AISkillCatalog {
                 instruction: readingNotesInstructionZH,
                 symbolName: "book",
                 isBuiltin: true),
+        AISkill(id: tidyResearchDocSkillID,
+                name: "整理导入资料",
+                summary: "逐段对齐清理 PDF/Markdown 导入造成的断行、孤立编号与乱码；只整理，不改写观点。",
+                instruction: tidyResearchDocInstructionZH,
+                symbolName: "wand.and.text",
+                isBuiltin: true),
     ]
 
     /// 内置技能的英文指令（供英文界面与英文提示词使用）。
@@ -171,6 +200,7 @@ public enum AISkillCatalog {
             switch skill.id {
             case excerptSkillID: return excerptInstructionEN
             case readingNotesSkillID: return readingNotesInstructionEN
+            case tidyResearchDocSkillID: return tidyResearchDocInstructionEN
             default: break
             }
         }

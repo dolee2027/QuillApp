@@ -487,6 +487,73 @@ public enum EnglishStrings {
         "请帮我梳理加入上下文的这一节的思路与结构：要点、顺序与可以展开的地方。":
             "Please outline the structure of the section I added as context: key points, order, and places to expand.",
         "拖动调整输入区高度，双击恢复默认": "Drag to resize the composer; double-click to reset",
+
+        // 文本整理（编辑菜单子菜单）
+        "文本整理": "Text Tidy",
+        "一键基础整理": "Basic Tidy",
+        "合并多余空行": "Collapse Extra Blank Lines",
+        "清理多余空格": "Normalize Spacing",
+        "修复断行与编号": "Repair Broken Lines & Numbering",
+        "拆分并列编号": "Split Inline Numbered Items",
+        "清理导出残留": "Clean Export Artifacts",
+        "撤销上次整理": "Undo Last Tidy",
+        "AI 深度整理…": "AI Deep Tidy…",
+        "请先打开一条资料，再整理内容。": "Open a research note first, then tidy its content.",
+        "没有需要整理的内容": "Nothing to tidy",
+        "没有可撤销的整理": "No tidy operation to undo",
+        "已完成「%@」": "Applied \"%@\"",
+        "已撤销上次整理": "Undid the last tidy",
+        "已用 AI 整理当前资料": "Tidied the current note with AI",
+        "AI 整理结果段落数与原资料不一致，未自动覆盖；请在 AI 栏中核对后手动应用。":
+            "The AI result has a different paragraph count than the original note; it was not applied automatically. Review it in the AI panel before applying manually.",
+        "AI 整理结果已应用；含引用的 %d 段保持原样。":
+            "AI tidy result applied; %d paragraph(s) with citations were kept unchanged.",
+        "AI 整理结果生成后，可在「文本整理」中点「应用 AI 整理结果」。":
+            "Once the AI result is ready, choose \"Apply AI Tidy Result\" under Text Tidy.",
+        "还没有可应用的 AI 整理结果": "No AI tidy result is available yet",
+        "应用 AI 整理结果": "Apply AI Tidy Result",
+        "AI 深度整理": "AI Deep Tidy",
+        "整理导入资料": "Tidy Imported Note",
+        "逐段对齐清理 PDF/Markdown 导入造成的断行、孤立编号与乱码；只整理，不改写观点。":
+            "Clean up broken lines, orphaned numbering, and artifacts from PDF/Markdown imports paragraph by paragraph; tidy only, never rewrite the author's views.",
+        "批量整理全部资料…": "Tidy All Research Notes…",
+        "批量整理全部资料？": "Tidy all research notes?",
+        "将对当前资料库的 %d 条资料执行「一键基础整理」。执行前自动备份，可一次撤销。":
+            "Apply \"Basic Tidy\" to %d note(s) in this library. Everything is backed up first and can be undone in one step.",
+        "整理": "Tidy",
+        "批量基础整理": "Batch Basic Tidy",
+        "资料库里还没有资料": "There are no research notes yet",
+        "已整理 %d 条资料；可用「撤销上次整理」恢复。":
+            "Tidied %d note(s); choose \"Undo Last Tidy\" to restore.",
+        "已撤销上次整理（恢复 %d 条资料）。": "Undid the last tidy (restored %d note(s)).",
+        "，并已整理导入内容": ", and tidied the imported content",
+        "，并整理 %d 条内容": ", and tidied %d note(s)",
+        "导入时整理内容格式": "Tidy content on import",
+        "自动清理导出残留、修复断行与并列编号；来源工程包原样不动。":
+            "Automatically clean export artifacts and repair broken lines and numbering; the source package is left untouched.",
+
+        // 资料栏排序
+        "自然排序": "Natural",
+        "按文件名": "By Name",
+        "按创建时间": "By Created",
+        "升序": "Ascending",
+        "降序": "Descending",
+        "排序方式": "Sort by",
+        "排序方式：%@（%@）": "Sort: %@ (%@)",
+        "数字按大小排列，如「书札2」在「书札10」之前": "Numbers sort by value, e.g. \"书札2\" before \"书札10\"",
+        "按标题字符顺序排列，如「书札10」在「书札2」之前": "Sorts by title characters, e.g. \"书札10\" before \"书札2\"",
+        "按资料的创建时间排列": "Sorts by the note's creation time",
+        "；再次点击切换升序 / 降序": "; click again to toggle ascending / descending",
+
+        // 资料连续显示与统一分隔线
+        "%@（%d 条资料）": "%@ (%d notes)",
+        "%d 条资料": "%d notes",
+        "这个文件夹里还没有资料": "No notes in this folder yet",
+        "合并显示时请先打开单条资料再整理。": "Open a single note before tidying while multiple notes are shown together.",
+        "资料文件夹 · 点击合并显示其中全部资料；右键可新建、重命名或删除；双击可直接改名":
+            "Research folder · click to show all its notes as one document; right-click to create, rename, or delete; double-click to rename",
+        "连续显示全部资料": "Show All Notes as One",
+        "与所选资料合并显示（⌘/⇧ 点选）": "Show Together with Selected Notes (⌘/⇧ click)",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }
