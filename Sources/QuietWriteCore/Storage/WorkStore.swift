@@ -301,8 +301,13 @@ public final class WorkStore {
         return ResearchImportReport(libraryName: info.displayName)
     }
 
+    /// 目标工程的资料库里是否已有用户内容（决定导入走「整体复制」还是「合并挂载」）。
+    public static func researchLibraryHasContent(in targetLayout: LibraryLayout) -> Bool {
+        targetLayout.researchProjectDirs().contains(where: libraryHasContent)
+    }
+
     /// 选出来源工程的唯一资料库目录：优先默认「我的资料」，否则最早创建的。
-    private static func primaryResearchDir(in layout: LibraryLayout) -> URL? {
+    static func primaryResearchDir(in layout: LibraryLayout) -> URL? {
         let dirs = layout.researchProjectDirs()
         guard !dirs.isEmpty else { return nil }
         if let def = dirs.first(where: { researchProjectInfo(in: $0)?.id == ResearchStore.defaultProjectID }) { return def }

@@ -16,8 +16,14 @@ import Foundation
 import CoreFoundation
 
 /// 把 Markdown / 纯文本导入为富文本真源 `RichDoc`。
-/// 支持标题 1–3、引用、常用列表、段落以及粗体 / 斜体；图片与 docx/PDF 导入留待后续。
+/// 支持标题 1–3、引用、常用列表、段落以及粗体 / 斜体；提供可选的图片解析钩子
+/// （`imageResolver`），由调用方把图片引用（`![](...)`、Obsidian `![[...]]`、`<img>`、
+/// `data:` URI）落成图片文件并返回 `ImageRef`；未命中的引用渲染为占位文本段落。
 public enum MarkdownImporter {
+    /// 图片解析钩子：入参为引用原文（如 `images/a.png`、`b.png`、`data:image/png;base64,...`），
+    /// 返回 nil 表示无法落地（调用方负责记录缺失）。
+    public typealias ImageResolver = (String) -> ImageRef?
+
     public struct Result: Equatable, Sendable {
         public let title: String
         public let doc: RichDoc
@@ -34,12 +40,28 @@ public enum MarkdownImporter {
     }
 
     public static func importDocument(text: String, fileName: String = "") -> Result {
+        importDocument(text: text, fileName: fileName, imageResolver: nil)
+    }
+
+    public static func importDocument(text: String, fileName: String = "",
+                                      imageResolver: ImageResolver?) -> Result {
         let ext = (fileName as NSString).pathExtension.lowercased()
         let defaultTitle = Self.defaultTitle(from: fileName)
         if ["md", "markdown", "mdown", "mkd"].contains(ext) {
-            return parseMarkdown(text, defaultTitle: defaultTitle)
+            return parseMarkdown(text, defaultTitle: defaultTitle, imageResolver: imageResolver)
         }
         return parsePlainText(text, defaultTitle: defaultTitle)
+    }
+
+    /// 读取文本，编码兜底顺序 UTF-8 → UTF-16 → GB18030。
+    static func readText(at url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        if data.isEmpty { return "" }
+        if let text = String(data: data, encoding: .utf8) { return text }
+        if let text = String(data: data, encoding: .utf16) { return text }
+        let gbRaw = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+        if let text = String(data: data, encoding: String.Encoding(rawValue: gbRaw)) { return text }
+        throw CocoaError(.fileReadInapplicableStringEncoding)
     }
 
     // MARK: - Plain text
@@ -69,8 +91,14 @@ public enum MarkdownImporter {
 
     // MARK: - Markdown
 
-    private static func parseMarkdown(_ text: String, defaultTitle: String) -> Result {
-        let rawLines = normalizeNewlines(text).components(separatedBy: "\n")
+    private static func parseMarkdown(_ text: String, defaultTitle: String,
+                                      imageResolver: ImageResolver? = nil) -> Result {
+        var source = normalizeNewlines(text)
+        // 仅在提供图片钩子时做语法归一：Obsidian wiki 嵌入与 HTML <img> → 标准 ![](...)。
+        if imageResolver != nil {
+            source = normalizeImageSyntax(source)
+        }
+        let rawLines = source.components(separatedBy: "\n")
         var paragraphs: [Paragraph] = []
         var title = ""
         var paragraphLines: [String] = []
@@ -149,6 +177,25 @@ public enum MarkdownImporter {
                 paragraphs.append(Paragraph(style: item.style, runs: parseInline(item.text)))
                 continue
             }
+            if let segments = splitImageSegments(trimmed, hasResolver: imageResolver != nil) {
+                flushParagraph()
+                for segment in segments {
+                    switch segment {
+                    case .text(let text):
+                        if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+                            paragraphs.append(Paragraph(style: .body, runs: parseInline(text)))
+                        }
+                    case .image(let reference):
+                        if let ref = imageResolver?(reference) {
+                            paragraphs.append(Paragraph(style: .body, runs: [TextRun(text: "")], image: ref))
+                        } else {
+                            paragraphs.append(Paragraph(style: .body,
+                                                        runs: [TextRun(text: LF("【缺失图片：%@】", reference))]))
+                        }
+                    }
+                }
+                continue
+            }
             paragraphLines.append(trimmed)
         }
         if inCodeFence { flushCode() }
@@ -199,6 +246,79 @@ public enum MarkdownImporter {
         let compact = line.filter { !$0.isWhitespace }
         guard compact.count >= 3 else { return false }
         return compact.allSatisfy { $0 == "-" } || compact.allSatisfy { $0 == "*" } || compact.allSatisfy { $0 == "_" }
+    }
+
+    // MARK: - Images
+
+    /// 行内图片引用：`![alt](path)`（含 preprocessing 后的 wiki / HTML 形式）。
+    private static let inlineImagePattern = try! NSRegularExpression(pattern: "!\\[([^\\]]*)\\]\\(([^)]+)\\)")
+    private static let wikiImagePattern = try! NSRegularExpression(pattern: "!\\[\\[([^\\]]+)\\]\\]")
+    private static let htmlImagePattern = try! NSRegularExpression(
+        pattern: "<img\\b[^>]*?src=(?:\"([^\"]*)\"|'([^']*)')",
+        options: [.caseInsensitive])
+
+    private enum Segment {
+        case text(String)
+        case image(String)
+    }
+
+    /// 语法归一：`![[name]]` 与 `<img src=...>` → 标准 `![](…)`。仅在提供 resolver 时调用。
+    private static func normalizeImageSyntax(_ text: String) -> String {
+        func replace(_ pattern: NSRegularExpression, in source: String,
+                     extraction: (NSTextCheckingResult, String) -> String?) -> String {
+            let range = NSRange(source.startIndex..., in: source)
+            let matches = pattern.matches(in: source, options: [], range: range)
+            guard !matches.isEmpty else { return source }
+            var result = ""
+            var cursor = source.startIndex
+            for match in matches {
+                guard let matchRange = Range(match.range, in: source) else { continue }
+                result += String(source[cursor..<matchRange.lowerBound])
+                if let inner = extraction(match, source) {
+                    result += "![](\(inner))"
+                } else {
+                    result += String(source[matchRange])
+                }
+                cursor = matchRange.upperBound
+            }
+            result += String(source[cursor...])
+            return result
+        }
+        let wiki = replace(wikiImagePattern, in: text) { match, source in
+            Range(match.range(at: 1), in: source).map { String(source[$0]) }
+        }
+        return replace(htmlImagePattern, in: wiki) { match, source in
+            if let doubleQuoted = Range(match.range(at: 1), in: source), !source[doubleQuoted].isEmpty {
+                return String(source[doubleQuoted])
+            }
+            if let singleQuoted = Range(match.range(at: 2), in: source) {
+                return String(source[singleQuoted])
+            }
+            return nil
+        }
+    }
+
+    /// 把一行拆成 文本/图片 片段；没有图片引用（或未提供 resolver）时返回 nil，走原有正文流程。
+    private static func splitImageSegments(_ line: String, hasResolver: Bool) -> [Segment]? {
+        guard hasResolver else { return nil }
+        let range = NSRange(line.startIndex..., in: line)
+        let matches = inlineImagePattern.matches(in: line, options: [], range: range)
+        guard !matches.isEmpty else { return nil }
+        var segments: [Segment] = []
+        var cursor = line.startIndex
+        for match in matches {
+            guard let matchRange = Range(match.range, in: line) else { continue }
+            if cursor < matchRange.lowerBound {
+                segments.append(.text(String(line[cursor..<matchRange.lowerBound])))
+            }
+            let path = String(line[Range(match.range(at: 2), in: line)!])
+            segments.append(.image(path))
+            cursor = matchRange.upperBound
+        }
+        if cursor < line.endIndex {
+            segments.append(.text(String(line[cursor...])))
+        }
+        return segments
     }
 
     // MARK: - Inline emphasis
@@ -331,15 +451,5 @@ public enum MarkdownImporter {
         default:
             return false
         }
-    }
-
-    private static func readText(at url: URL) throws -> String {
-        let data = try Data(contentsOf: url)
-        if data.isEmpty { return "" }
-        if let text = String(data: data, encoding: .utf8) { return text }
-        if let text = String(data: data, encoding: .utf16) { return text }
-        let gbRaw = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
-        if let text = String(data: data, encoding: String.Encoding(rawValue: gbRaw)) { return text }
-        throw CocoaError(.fileReadInapplicableStringEncoding)
     }
 }

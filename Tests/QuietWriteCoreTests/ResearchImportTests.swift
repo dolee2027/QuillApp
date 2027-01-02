@@ -157,6 +157,36 @@ struct ResearchImportTests {
         #expect(targetLayout.researchProjectDirs().count == 1)
     }
 
+    @Test func mergeImportMountsSourceUnderFolderAndKeepsOwnContent() throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try makeSource(root: root)
+
+        let target = try WorkStore.create(in: root, name: "已有资料的工程")
+        let targetLayout = LibraryLayout(workPackage: try #require(target.packageURL))
+        let targetResearch = ResearchStore(layout: targetLayout)
+        let targetLibrary = try targetResearch.loadLibrary()
+        let own = Note(title: "自己的资料", project: targetLibrary.id, folder: "日常笔记", body: "已有内容")
+        _ = try targetResearch.save(own)
+        #expect(WorkStore.researchLibraryHasContent(in: targetLayout))
+
+        // 合并导入：外来资料库整体挂到「外脑」下，自己的内容原样保留。
+        let mount = try targetResearch.importAndMerge(from: source.package, mountFolderName: "外脑")
+        #expect(mount == "外脑")
+        #expect(targetResearch.load(id: own.id)?.bodyText == "已有内容")
+        let merged = try #require(targetResearch.load(id: source.note.id))
+        #expect(merged.folder == "外脑/读书笔记")
+        #expect(merged.title == "来源书")
+        #expect(merged.bodyText == source.doc.plainText)
+        #expect(targetLayout.researchProjectDirs().count == 1)
+
+        // 幂等：重复导入同一个包，同 id 保留当前工程那份，不产生重复资料。
+        _ = try targetResearch.importAndMerge(from: source.package, mountFolderName: "外脑")
+        let reloaded = try targetResearch.loadAll()
+        #expect(reloaded.filter { $0.id == source.note.id }.count == 1)
+        #expect(reloaded.contains(where: { $0.id == own.id }))
+    }
+
     @Test func consolidatesMultipleLibrariesIntoOneAndBacksUpExtras() throws {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }

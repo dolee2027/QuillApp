@@ -591,6 +591,8 @@ struct ResearchSidebarView: View {
 
     @State private var dialog: Dialog? = nil
     @State private var dialogText = ""
+    @State private var renamingFolderPath: String? = nil
+    @State private var folderRenameText = ""
 
     private struct TreeRow: Identifiable {
         enum Content {
@@ -813,11 +815,17 @@ struct ResearchSidebarView: View {
                                 depth: row.depth,
                                 isCollapsed: collapsed.contains(path),
                                 isSelected: isFolderSelected(path),
+                                isRenaming: renamingFolderPath == path,
+                                renamingText: $folderRenameText,
                                 onToggle: { toggleCollapse(path) },
                                 onSelect: { model.selectResearchFolder(path) },
+                                onBeginRename: {
+                                    folderRenameText = Self.lastComponent(of: path)
+                                    renamingFolderPath = path
+                                },
+                                onSubmitRename: { commitFolderRename(path: path) },
                                 onNewNote: { kind in model.newNote(kind: kind, inFolder: path) },
                                 onNewFolder: { beginNewFolder(parent: path) },
-                                onRename: { beginDialog(.renameFolder(path: path)) },
                                 onDelete: {
                                     let prefix = path + "/"
                                     let count = model.notes.filter { $0.project == model.currentResearchID && ($0.folder == path || $0.folder.hasPrefix(prefix)) }.count
@@ -891,6 +899,15 @@ struct ResearchSidebarView: View {
         dialog = .newFolder(parent: parent ?? model.currentResearchFolder)
     }
 
+    /// 双击行内改名：回车或失焦提交；名字为空或没变时直接退出编辑。
+    private func commitFolderRename(path: String) {
+        guard renamingFolderPath == path else { return }
+        let newName = folderRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        renamingFolderPath = nil
+        guard !newName.isEmpty, newName != Self.lastComponent(of: path) else { return }
+        model.renameResearchFolder(path: path, newName: newName)
+    }
+
     private func beginDialog(_ target: Dialog) {
         switch target {
         case .renameLibrary(let id):
@@ -943,13 +960,17 @@ struct ResearchFolderRow: View {
     let depth: Int
     let isCollapsed: Bool
     let isSelected: Bool
+    let isRenaming: Bool
+    @Binding var renamingText: String
     let onToggle: () -> Void
     let onSelect: () -> Void
+    let onBeginRename: () -> Void
+    let onSubmitRename: () -> Void
     let onNewNote: (NoteKind) -> Void
     let onNewFolder: () -> Void
-    let onRename: () -> Void
     let onDelete: () -> Void
     @State private var hovering = false
+    @FocusState private var renameFocused: Bool
 
     var body: some View {
         HStack(spacing: 4) {
@@ -965,11 +986,27 @@ struct ResearchFolderRow: View {
                 .font(.system(size: 11))
                 .foregroundColor(model.theme.accent.opacity(0.82))
                 .frame(width: 15)
-            Text(name)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(model.theme.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if isRenaming {
+                TextField("", text: $renamingText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                    .focused($renameFocused)
+                    .onAppear { renameFocused = true }
+                    .onSubmit { onSubmitRename() }
+                    .onChange(of: renameFocused) { _, focused in
+                        if !focused { onSubmitRename() }
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(model.theme.fieldBackground))
+            } else {
+                Text(name)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer(minLength: 2)
         }
         .padding(.horizontal, 6)
@@ -977,9 +1014,16 @@ struct ResearchFolderRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? model.theme.selection : (hovering ? model.theme.selection.opacity(0.4) : Color.clear)))
         .contentShape(Rectangle())
-        .onTapGesture { onSelect() }
+        .onTapGesture(count: 2) {
+            guard !isRenaming else { return }
+            onBeginRename()
+        }
+        .onTapGesture {
+            guard !isRenaming else { return }
+            onSelect()
+        }
         .onHover { hovering = $0 }
-        .help(L("资料文件夹 · 右键可新建、重命名或删除"))
+        .help(L("资料文件夹 · 右键可新建、重命名或删除；双击可直接改名"))
         .draggable("ai-folder:\(path)") {
             HStack(spacing: 5) {
                 Image(systemName: "folder.fill")
@@ -1005,7 +1049,7 @@ struct ResearchFolderRow: View {
             }
             Divider()
             Button(L("新建子文件夹")) { onNewFolder() }
-            Button(L("重命名…")) { onRename() }
+            Button(L("重命名…")) { onBeginRename() }
             Button(L("删除文件夹…"), role: .destructive) { onDelete() }
         }
     }

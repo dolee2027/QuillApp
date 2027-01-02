@@ -34,6 +34,11 @@ settings.json
 
 # 用户文库 / 私人数据目录（若在仓库内创建也不提交）
 静写文库/
+读书笔记/
+
+# 外脑构建产物（读书笔记 PDF → 原子笔记 → 资料包）
+外脑构建/
+scripts/build_second_brain/.venv/
 
 # 宣介与制作素材（非发布内容：含录屏、配音与第三方制作工具依赖）
 宣介视频/
@@ -42,3 +47,4 @@ Untitled.md
 # IDE / 编辑器本地状态
 .idea/
 .vscode/
+.codebuddy/

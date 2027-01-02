@@ -803,11 +803,15 @@ final class AppModel: ObservableObject {
         snapshotTakenThisSession = false
     }
 
-    /// 新建工程（文库内 `<工程名>.qwproj`）；可从另一个工程复制它的唯一资料库。建好后自动打开并带一个初始写作项目。
+    /// 新建工程（文库内 `<工程名>.qwproj`）；可从另一个工程复制它的唯一资料库（文库内按 ID，文库外按包路径）。
+    /// 建好后自动打开并带一个初始写作项目。
     @discardableResult
-    func createWork(name: String, copyResearchFrom sourceWorkID: String? = nil) -> WorkInfo? {
+    func createWork(name: String,
+                    copyResearchFrom sourceWorkID: String? = nil,
+                    copyResearchFromPackageURL sourcePackageURL: URL? = nil) -> WorkInfo? {
         flushAllNow()
-        let source = sourceWorkID.flatMap { id in works.first(where: { $0.id == id })?.packageURL }
+        let source = sourcePackageURL
+            ?? sourceWorkID.flatMap { id in works.first(where: { $0.id == id })?.packageURL }
         do {
             let info = try WorkStore.create(in: libraryRoot,
                                             name: name,
@@ -827,32 +831,101 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 可作为资料来源的工程：除当前工程以外的所有工程。
+    /// 可作为资料库来源的其他工程：排除当前工程与内置帮助工程，按最近使用排序。
     var importSourceWorks: [WorkInfo] {
-        works.filter { $0.id != currentWork?.id }
+        let excluded = [currentWork?.id, HelpProject.workID].compactMap { $0 }
+        return worksByRecentUse.filter { !excluded.contains($0.id) }
     }
 
-    /// 把来源工程的唯一资料库复制进当前工程（仅当前工程资料库为空时）：原样复制 id 与内容，复制后两边独立演化。
+    /// 当前工程的资料库里是否已有用户内容（决定导入 UI 是否显示挂载文件夹选项）。
+    var targetLibraryHasContent: Bool {
+        guard let current = currentWork, let targetURL = current.packageURL else { return false }
+        return WorkStore.researchLibraryHasContent(in: LibraryLayout(workPackage: targetURL))
+    }
+
+    /// 把来源工程的资料库导入当前工程：资料库为空时整体复制；已有内容时合并挂载到指定文件夹下。
     @discardableResult
-    func importResearchLibrary(from sourceWorkID: String) -> Bool {
-        guard let current = currentWork, let targetURL = current.packageURL else {
-            statusText = L("请先打开一个工程")
-            return false
-        }
+    func importResearchLibrary(from sourceWorkID: String, mountFolderName: String? = nil) -> Bool {
         guard let source = works.first(where: { $0.id == sourceWorkID }), let sourceURL = source.packageURL else {
             statusText = L("请选择一个来源工程")
             return false
         }
+        return importResearchLibrary(fromPackageURL: sourceURL, mountFolderName: mountFolderName)
+    }
+
+    /// 同上，但来源可以是文库之外的任意工程包路径（文件对话框选择的）。
+    @discardableResult
+    func importResearchLibrary(fromPackageURL sourceURL: URL, mountFolderName: String? = nil) -> Bool {
+        guard let current = currentWork, let targetURL = current.packageURL else {
+            statusText = L("请先打开一个工程")
+            return false
+        }
+        guard WorkStore.isWorkPackage(at: sourceURL) else {
+            statusText = L("所选位置不是有效的 Quill 工程包（缺少 work.json）")
+            return false
+        }
+        let wantsMerge = targetLibraryHasContent
         do {
-            let report = try WorkStore.importResearchLibrary(from: sourceURL,
-                                                             into: LibraryLayout(workPackage: targetURL))
-            currentResearchID = ""
-            refreshNotesFromDisk()
-            statusText = LF("已导入资料库「%@」", report.libraryName)
+            if wantsMerge {
+                let mount = (mountFolderName ?? L("外脑")).trimmingCharacters(in: .whitespacesAndNewlines)
+                let layout = LibraryLayout(workPackage: targetURL)
+                let used = try ResearchStore(layout: layout).importAndMerge(from: sourceURL,
+                                                                            mountFolderName: mount)
+                refreshNotesFromDisk()
+                statusText = LF("已把资料库合并到「%@」文件夹", used)
+            } else {
+                let report = try WorkStore.importResearchLibrary(from: sourceURL,
+                                                                 into: LibraryLayout(workPackage: targetURL))
+                currentResearchID = ""
+                refreshNotesFromDisk()
+                statusText = LF("已导入资料库「%@」", report.libraryName)
+            }
             Task { await rebuildIndex() }
             return true
         } catch {
             statusText = LF("导入资料库失败：%@", error.localizedDescription)
+            return false
+        }
+    }
+
+    /// 导入一个外部文件夹的 .md 文件到当前资料库：目录结构原样映射为文件夹树，
+    /// 整体挂到指定文件夹下（默认「外脑」）；图片随引用收进资料库。
+    @discardableResult
+    func importMarkdownFolder(at folder: URL, mountFolderName: String? = nil) -> Bool {
+        guard let current = currentWork, let targetURL = current.packageURL else {
+            statusText = L("请先打开一个工程")
+            return false
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            statusText = L("所选位置不是有效的文件夹")
+            return false
+        }
+        do {
+            let layout = LibraryLayout(workPackage: targetURL)
+            let report = try ResearchStore(layout: layout)
+                .importMarkdownFolder(from: folder, mountFolderName: mountFolderName ?? L("外脑"))
+            refreshNotesFromDisk()
+            var status = LF("已导入 %d 条资料、%d 张图片", report.imported, report.imagesCollected)
+            if report.skippedExisting > 0 {
+                status += LF("，跳过重复 %d 条", report.skippedExisting)
+            }
+            if !report.missingImages.isEmpty {
+                let formatter = DateFormatter()
+                formatter.dateFormat = "yyyyMMdd-HHmmss"
+                let reportURL = layout.hiddenDir
+                    .appendingPathComponent("import-report-\(formatter.string(from: Date())).txt")
+                let lines = [LF("缺失图片引用 %d 处：", report.missingImages.count)] + report.missingImages
+                try? lines.joined(separator: "\n").write(to: reportURL, atomically: true, encoding: .utf8)
+                status += LF("；缺失 %d 处图片引用（报告：%@）",
+                             report.missingImages.count,
+                             (reportURL.path as NSString).abbreviatingWithTildeInPath)
+            }
+            statusText = status
+            Task { await rebuildIndex() }
+            return true
+        } catch {
+            statusText = LF("导入 Markdown 文件夹失败：%@", error.localizedDescription)
             return false
         }
     }
@@ -1030,6 +1103,39 @@ final class AppModel: ObservableObject {
         if alert.runModal() == .alertFirstButtonReturn {
             let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { renameCurrentWork(to: trimmed) }
+        }
+    }
+
+    /// 重命名当前写作项目（更新 project.json 名称；项目目录名用 id，不受影响）。
+    func renameCurrentProject(to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let store = projectStore, var info = currentProject,
+              !trimmed.isEmpty, trimmed != info.name else { return }
+        do {
+            info.name = trimmed
+            try store.saveInfo(info)
+            currentProject = info
+            projects = ProjectStore.listProjects(in: layout)
+            statusText = LF("已重命名项目为「%@」", trimmed)
+        } catch {
+            statusText = LF("重命名项目失败：%@", error.localizedDescription)
+        }
+    }
+
+    /// 弹窗输入新名称重命名当前写作项目（左上角菜单「项目 → 重命名当前项目…」）。
+    func promptRenameCurrentProject() {
+        guard let project = currentProject else { return }
+        let alert = NSAlert()
+        alert.messageText = L("重命名项目")
+        alert.informativeText = L("输入新的项目名称。")
+        alert.addButton(withTitle: L("保存"))
+        alert.addButton(withTitle: L("取消"))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = project.name
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn {
+            renameCurrentProject(to: field.stringValue)
         }
     }
 

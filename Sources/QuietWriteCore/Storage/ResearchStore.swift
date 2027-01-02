@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import Foundation
+import CryptoKit
 
 /// 资料回收站条目的类型。
 public enum TrashKind: String, Codable, Sendable {
@@ -80,6 +81,160 @@ private struct LegacyTrashManifest: Codable {
     let entries: [Entry]
     let kind: TrashKind?
     let projectID: String?
+}
+
+/// 「导入 Markdown 文件夹」的结果报告。
+public struct MarkdownFolderImportReport: Sendable {
+    /// 成功导入的资料条数。
+    public var imported: Int = 0
+    /// frontmatter 带 id 且库内已存在同 id 而跳过的条数。
+    public var skippedExisting: Int = 0
+    /// 跳过的非 .md / 不可读文件数。
+    public var skippedFiles: Int = 0
+    /// 收进 assets/ 的图片张数（按内容哈希去重后）。
+    public var imagesCollected: Int = 0
+    /// 未能落地的图片引用（格式：`<md 相对路径> → <引用原文>`）。
+    public var missingImages: [String] = []
+
+    public init() {}
+}
+
+/// 支持收进资料库 assets/ 的图片扩展名。
+let MarkdownImportImageExtensions = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "tif", "heic"]
+
+/// 逐条解析 md 里的图片引用并收纳进 assets/。同一文件内允许混合写法；
+/// 找不到的引用记入 missingImages（绝不静默丢）。
+private final class MarkdownImageCollector {
+    let root: URL
+    let assetsDir: URL
+    private(set) var collected = 0
+    private(set) var missing: [String] = []
+    private var hashToFilename: [String: String] = [:]
+    private var counter = 0
+    private var nameIndex: [String: [URL]] = [:]
+    private var stemIndex: [String: [URL]] = [:]
+    private let fm = FileManager.default
+
+    init(root: URL, assetsDir: URL) {
+        self.root = root.standardizedFileURL
+        self.assetsDir = assetsDir
+        indexDirectory(root)
+    }
+
+    private func indexDirectory(_ dir: URL) {
+        guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return }
+        for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            if isDirectory {
+                indexDirectory(entry)
+            } else if MarkdownImportImageExtensions.contains(entry.pathExtension.lowercased()) {
+                nameIndex[entry.lastPathComponent.lowercased(), default: []].append(entry.standardizedFileURL)
+                stemIndex[entry.deletingPathExtension().lastPathComponent.lowercased(), default: []].append(entry.standardizedFileURL)
+            }
+        }
+    }
+
+    /// 解析一条图片引用；返回 nil 表示找不到（调用方渲染占位段落）。
+    func resolve(_ raw: String, mdFile: URL, noteID: String) -> ImageRef? {
+        var token = raw.trimmingCharacters(in: .whitespaces)
+        guard !token.isEmpty else { return nil }
+
+        // base64 内嵌图：data:image/<ext>;base64,<payload>
+        if token.hasPrefix("data:image/") {
+            guard let comma = token.range(of: "base64,") else { return nil }
+            let mime = String(token[token.index(token.startIndex, offsetBy: "data:image/".count)..<comma.lowerBound])
+            let ext = mime.split(separator: ";").first.map(String.init) ?? "png"
+            guard let data = Data(base64Encoded: String(token[comma.upperBound...])) else { return nil }
+            return store(data: data, ext: ext, noteID: noteID)
+        }
+
+        // file:// 绝对路径
+        if token.hasPrefix("file://"), let url = URL(string: token), fm.isReadableFile(atPath: url.path) {
+            return store(fileAt: url, noteID: noteID)
+        }
+
+        // 归一：百分号解码、反斜杠转正斜杠、去掉 ./ 前缀
+        if let decoded = token.removingPercentEncoding { token = decoded }
+        token = token.replacingOccurrences(of: "\\", with: "/")
+        while token.hasPrefix("./") { token = String(token.dropFirst(2)) }
+
+        // 系统绝对路径
+        if token.hasPrefix("/"), fm.isReadableFile(atPath: token) {
+            return store(fileAt: URL(fileURLWithPath: token), noteID: noteID)
+        }
+
+        // 1) 相对 md 文件所在目录；2) 相对导入根（"/"开头视为根相对）
+        let relative = token.hasPrefix("/") ? String(token.dropFirst()) : token
+        for base in [mdFile.deletingLastPathComponent(), root] {
+            let candidate = base.appendingPathComponent(relative).standardizedFileURL
+            if fm.isReadableFile(atPath: candidate.path) { return store(fileAt: candidate, noteID: noteID) }
+        }
+
+        // 3) 按文件名 / 去扩展名在整个导入文件夹里不区分大小写模糊匹配
+        let base = (relative as NSString).lastPathComponent.lowercased()
+        let stem = (base as NSString).deletingPathExtension
+        for index in [nameIndex, stemIndex] {
+            let candidates = (index[base] ?? (base == stem ? nil : index[stem])) ?? []
+            if let hit = nearest(candidates, to: mdFile) {
+                return store(fileAt: hit, noteID: noteID)
+            }
+        }
+        return nil
+    }
+
+    /// 记录缺失引用（md 相对路径 + 引用原文）。
+    func recordMissing(_ raw: String, mdFile: URL, root: URL) {
+        let filePath = (mdFile.path as NSString).resolvingSymlinksInPath
+        let rootPath = (root.path as NSString).resolvingSymlinksInPath
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let rel = filePath.hasPrefix(prefix) ? String(filePath.dropFirst(prefix.count)) : mdFile.lastPathComponent
+        missing.append("\(rel) → \(raw)")
+    }
+
+    private func nearest(_ urls: [URL], to mdFile: URL) -> URL? {
+        let mdDir = mdFile.deletingLastPathComponent().standardizedFileURL.path
+        return urls.min { lhs, rhs in
+            let lSame = lhs.deletingLastPathComponent().standardizedFileURL.path == mdDir
+            let rSame = rhs.deletingLastPathComponent().standardizedFileURL.path == mdDir
+            if lSame != rSame { return lSame }
+            return lhs.path.components(separatedBy: "/").count < rhs.path.components(separatedBy: "/").count
+        }
+    }
+
+    private func store(fileAt url: URL, noteID: String) -> ImageRef? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        var ext = url.pathExtension.lowercased()
+        if !MarkdownImportImageExtensions.contains(ext) { ext = "png" }
+        return store(data: data, ext: ext, noteID: noteID)
+    }
+
+    private func store(data: Data, ext: String, noteID: String) -> ImageRef? {
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let filename: String
+        if let existing = hashToFilename[hash] {
+            filename = existing  // 内容去重：同一张图只存一份
+        } else {
+            counter += 1
+            filename = "img_\(noteID)_\(counter).\(ext)"
+            do {
+                try data.write(to: assetsDir.appendingPathComponent(filename), options: .atomic)
+            } catch {
+                return nil
+            }
+            hashToFilename[hash] = filename
+            collected += 1
+        }
+        let dims = ImageDimensions.pixelInfo(at: assetsDir.appendingPathComponent(filename))
+        let dpi = Double(dims?.dpi ?? 72)
+        let pixelW = Double(dims?.pixelWidth ?? 0), pixelH = Double(dims?.pixelHeight ?? 0)
+        return ImageRef(id: IDGen.new("img"),
+                        filename: filename,
+                        scale: 1,
+                        naturalWidth: pixelW * 72 / dpi,
+                        naturalHeight: pixelH * 72 / dpi,
+                        pixelWidth: pixelW,
+                        pixelHeight: pixelH)
+    }
 }
 
 /// 资料区存储（v2，与写作区完全对称）：
@@ -246,7 +401,8 @@ public final class ResearchStore {
     }
 
     /// 把已迁移为 v2 的另一个资料库合并进主资料库：文件夹按路径合并，同 id 资料保留主资料库那份。
-    private func mergeV2Library(from source: URL, into primary: URL) throws {
+    /// - Parameter mountFolder: 非空时，外来资料库的整棵树挂到这个文件夹下（如「外脑」），保持顶层整洁。
+    private func mergeV2Library(from source: URL, into primary: URL, mountFolder: String = "") throws {
         let fm = FileManager.default
         // 先合并附件：即使另一个资料库没有资料条目，也可能保存着导入过的图片。
         let srcAssets = paths(for: source).assetsDir
@@ -283,8 +439,165 @@ public final class ResearchStore {
                 }
             }
         }
-        try merge(nodes: sourceOutline, folderPath: "")
+        try merge(nodes: sourceOutline, folderPath: mountFolder)
         try outlineStore(for: primary).save(primaryOutline)
+    }
+
+    /// 把另一个工程包的资料库合并进当前工程的唯一资料库（导入已有工程的资料包）。
+    ///
+    /// 外来资料库的整棵树挂到 `mountFolderName` 文件夹下（默认「外脑」），导入后用户可再改名。
+    /// 文件夹按路径合并，同 id 资料保留当前工程那份，附件按文件名去重；重复导入同一个包是幂等的。
+    /// 来源包原样不动：先复制到隐藏暂存区并迁移为 v2，再合并。
+    /// - Returns: 实际使用的挂载文件夹名。
+    @discardableResult
+    public func importAndMerge(from sourcePackage: URL, mountFolderName rawName: String) throws -> String {
+        let fm = FileManager.default
+        let sourceLayout = LibraryLayout(workPackage: sourcePackage)
+        guard let sourceDir = WorkStore.primaryResearchDir(in: sourceLayout) else {
+            throw ResearchImportError.sourceHasNoLibrary
+        }
+        let mountFolder = Self.sanitizeMountFolderName(rawName)
+
+        try layout.ensureDirectories()
+        guard let primary = primaryResearchDir(in: layout.researchProjectDirs()) else {
+            throw ResearchImportError.targetAlreadyHasLibrary
+        }
+        try migrateLibraryToV2IfNeeded(primary, backup: true)
+
+        let stagingRoot = layout.hiddenDir
+            .appendingPathComponent("migrations", isDirectory: true)
+            .appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingRoot) }
+        let staging = stagingRoot.appendingPathComponent(sourceDir.lastPathComponent, isDirectory: true)
+        try fm.copyItem(at: sourceDir, to: staging)
+        try migrateLibraryToV2IfNeeded(staging, backup: false)
+        try mergeV2Library(from: staging, into: primary, mountFolder: mountFolder)
+        return mountFolder
+    }
+
+    /// 挂载文件夹名净化：`/` 与 `:` 替换为全角，空白裁剪，空则用「外脑」。
+    static func sanitizeMountFolderName(_ rawName: String) -> String {
+        let sanitized = rawName
+            .replacingOccurrences(of: "/", with: "／")
+            .replacingOccurrences(of: ":", with: "：")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return sanitized.isEmpty ? L("外脑") : sanitized
+    }
+
+    /// 把一个外部文件夹里的 .md 文件导入当前资料库：目录结构原样映射为文件夹树，
+    /// 整体挂到 `mountFolderName`（默认「外脑」）下。
+    ///
+    /// - 每个 .md 一条资料；frontmatter（App 11 键风格）可选，缺省用文件名做标题、文件修改时间做创建时间。
+    /// - 图片逐条引用单独解析（同一文件允许混合写法）：标准 `![](...)`、Obsidian `![[...]]`、`<img>`、
+    ///   `data:` URI；路径百分号解码、反斜杠归一；查找顺序：相对 md 文件 → 相对导入根 → 按文件名模糊匹配。
+    /// - 图片复制进 assets/（按内容哈希去重），资料从此自包含；找不到的引用留占位段落并进报告。
+    /// - frontmatter 带 id 且库内已存在同 id → 跳过（重复导入幂等）；非 .md 文件跳过并计数。
+    @discardableResult
+    public func importMarkdownFolder(from folder: URL, mountFolderName rawName: String) throws -> MarkdownFolderImportReport {
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder.path])
+        }
+        let root = folder.standardizedFileURL
+        // /var、/tmp 等是符号链接：枚举出的文件路径可能带 /private 前缀，先解析符号链接再算相对路径。
+        let rootPath = (root.path as NSString).resolvingSymlinksInPath
+        let mountFolder = Self.sanitizeMountFolderName(rawName)
+        let library = try loadLibrary()
+        try fm.createDirectory(at: paths(for: layout.researchProjectDir(library.id)).assetsDir, withIntermediateDirectories: true)
+
+        // 枚举全部 .md（跳过隐藏目录如 .obsidian），按相对路径排序保证稳定顺序。
+        var mdFiles: [URL] = []
+        var nonMarkdownCount = 0
+        func walk(_ dir: URL) {
+            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+            for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+                if isDirectory {
+                    walk(entry)
+                } else if entry.pathExtension.lowercased() == "md" {
+                    mdFiles.append(entry)
+                } else {
+                    nonMarkdownCount += 1
+                }
+            }
+        }
+        walk(root)
+
+        let collector = MarkdownImageCollector(root: root, assetsDir: paths(for: layout.researchProjectDir(library.id)).assetsDir)
+        var report = MarkdownFolderImportReport()
+        report.skippedFiles = nonMarkdownCount
+        let dayFormatter = DateFormatter()
+        dayFormatter.dateFormat = "yyyy-MM-dd"
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+
+        for file in mdFiles.sorted(by: { $0.path < $1.path }) {
+            let text: String
+            do {
+                text = try MarkdownImporter.readText(at: file)
+            } catch {
+                report.skippedFiles += 1
+                continue
+            }
+            let parsed = Frontmatter.parse(text)
+            let fields = parsed?.fields ?? [:]
+            let body = parsed?.body ?? text
+
+            // id：frontmatter 可选；同 id 已存在 → 跳过（幂等）
+            let noteID: String
+            if let rawID = fields["id"], !rawID.isEmpty {
+                let clean = rawID.replacingOccurrences(of: "/", with: "_")
+                if load(id: clean) != nil {
+                    report.skippedExisting += 1
+                    continue
+                }
+                noteID = clean
+            } else {
+                noteID = IDGen.new("note")
+            }
+
+            // created：frontmatter → 文件修改时间
+            var created = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+            if let iso = fields["created"], !iso.isEmpty,
+               let parsedDate = ISO8601DateFormatter().date(from: iso) ?? dayFormatter.date(from: iso) {
+                created = parsedDate
+            }
+
+            // folder：挂载名 + md 相对子目录（逐级净化组件）
+            let filePath = (file.path as NSString).resolvingSymlinksInPath
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            let relPath = filePath.hasPrefix(prefix) ? String(filePath.dropFirst(prefix.count)) : file.lastPathComponent
+            let relDir = (relPath as NSString).deletingLastPathComponent
+            var subComponents: [String] = []
+            if relDir != "." {
+                for component in relDir.split(separator: "/") {
+                    subComponents.append(String(component).replacingOccurrences(of: "/", with: "／"))
+                }
+            }
+            let folderPath = Self.sanitizeFolderPath(([mountFolder] + subComponents).joined(separator: "/"))
+
+            // 图片解析：逐条引用独立处理
+            let resolver: MarkdownImporter.ImageResolver = { raw in
+                if let ref = collector.resolve(raw, mdFile: file, noteID: noteID) {
+                    return ref
+                }
+                collector.recordMissing(raw, mdFile: file, root: root)
+                return nil
+            }
+            let result = MarkdownImporter.importDocument(text: body, fileName: file.lastPathComponent,
+                                                         imageResolver: resolver)
+
+            // 标题：frontmatter.title > 第一个 H1 > 文件名去扩展名（由 MarkdownImporter 决定后两级）
+            let fmTitle = fields["title"].map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            let title = fmTitle.isEmpty ? result.title : fmTitle
+            _ = try saveRichDoc(result.doc, id: noteID, project: library.id, folder: folderPath,
+                                createdAt: created, title: title)
+            report.imported += 1
+        }
+        report.imagesCollected = collector.collected
+        report.missingImages = collector.missing
+        return report
     }
 
     /// 工程内只有唯一资料库：已有资料库时直接返回它，绝不再创建第二个项目。
@@ -706,9 +1019,13 @@ public final class ResearchStore {
         return nil
     }
 
-    /// 保存资料正文真源；若资料还没有结构树节点则补建，标题沿用已有节点的标题。
+    /// 保存资料正文真源；若资料还没有结构树节点则补建。
+    /// - Parameters:
+    ///   - createdAt: 新建节点时的创建时间（如按文件修改时间导入）；缺省为当前时间。
+    ///   - title: 显式标题；缺省沿用已有节点标题或正文首行。
     @discardableResult
-    public func saveRichDoc(_ doc: RichDoc, id: String, project: String, folder: String) throws -> URL {
+    public func saveRichDoc(_ doc: RichDoc, id: String, project: String, folder: String,
+                            createdAt: Date? = nil, title explicitTitle: String? = nil) throws -> URL {
         try layout.ensureDirectories()
         let (projectID, dir) = try resolveLibraryForWrite(project: project)
         let store = outlineStore(for: dir)
@@ -716,7 +1033,7 @@ public final class ResearchStore {
         let docs = docStore(for: dir)
         let existingNode = findLeafNode(id: id, in: outline)
         let existingFile = docs.load(id: id)
-        var title = existingNode?.title ?? existingFile?.title ?? ""
+        var title = explicitTitle ?? existingNode?.title ?? existingFile?.title ?? ""
         if title.trimmedForNote.isEmpty {
             let firstLine = doc.plainText.components(separatedBy: .newlines)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -726,7 +1043,8 @@ public final class ResearchStore {
         try docs.save(ResearchDocumentFile(title: title, doc: doc), id: id)
         if existingNode == nil {
             let folderPath = Self.sanitizeFolderPath(folder)
-            let leaf = OutlineNode(id: id, title: title, kind: .section, createdAt: Date(), children: [])
+            let leaf = OutlineNode(id: id, title: title, kind: .section,
+                                   createdAt: createdAt ?? Date(), children: [])
             insertLeaf(into: &outline, folderPath: folderPath, leaf: leaf)
             try store.save(outline)
         } else if var node = existingNode, node.title != title {

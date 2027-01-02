@@ -403,8 +403,12 @@ struct TopBar: View {
             if model.sidebarVisible {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: 66)
-                    projectMenu
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    HStack(spacing: 0) {
+                        workProjectTitleBar
+                        projectMenu
+                            .frame(width: 34)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(width: sidebarWidth)
                 ZStack {
@@ -533,33 +537,75 @@ struct TopBar: View {
                 .disabled(model.projects.isEmpty)
                 Button(L("新建项目")) { _ = model.createProject(name: L("未命名项目")) }
                     .disabled(model.currentWork == nil)
+                Button(L("重命名当前项目…")) { model.promptRenameCurrentProject() }
+                    .disabled(model.currentProject == nil)
                 Button(L("项目回收站…")) { model.openTrashPanel(tab: .project) }
                     .disabled(model.currentProject == nil)
             }
             Button(L("载入示例工程")) { Task { await model.loadSampleProject() } }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "doc.text.fill")
-                    .font(.system(size: 12))
-                    .foregroundColor(model.theme.accent)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8.5, weight: .medium))
+                .foregroundColor(model.theme.secondaryText)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .qwTooltip(L("切换工程 / 写作项目（新建、打开、关闭工程）；「项目」里可重命名当前项目"))
+        .accessibilityLabel(L("切换工程 / 写作项目"))
+    }
+
+    /// 左上角标题：点击直接进入行内改名（重命名当前写作项目）。
+    @State private var renamingProjectInPlace = false
+    @State private var projectRenameText = ""
+    @FocusState private var projectRenameFocused: Bool
+
+    private var workProjectTitleBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc.text.fill")
+                .font(.system(size: 12))
+                .foregroundColor(model.theme.accent)
+            if renamingProjectInPlace {
+                TextField("", text: $projectRenameText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(model.theme.text)
+                    .focused($projectRenameFocused)
+                    .onAppear { projectRenameFocused = true }
+                    .onSubmit { commitProjectRename() }
+                    .onChange(of: projectRenameFocused) { _, focused in
+                        if !focused { commitProjectRename() }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(model.theme.fieldBackground))
+            } else {
                 Text(workProjectTitle)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(model.theme.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundColor(model.theme.secondaryText)
             }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
+            Spacer(minLength: 2)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .qwTooltip(L("切换工程 / 写作项目（新建、打开、关闭工程）"))
-        .accessibilityLabel(L("切换工程 / 写作项目"))
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !renamingProjectInPlace, model.currentProject != nil else { return }
+            projectRenameText = model.currentProject?.name ?? ""
+            renamingProjectInPlace = true
+        }
+        .qwTooltip(L("点击项目名可直接重命名；右侧箭头切换工程 / 项目"))
+        .accessibilityLabel(L("工程 / 项目标题"))
+    }
+
+    private func commitProjectRename() {
+        guard renamingProjectInPlace else { return }
+        renamingProjectInPlace = false
+        model.renameCurrentProject(to: projectRenameText)
     }
 
     private func modeButton(_ title: String, mode: MainMode) -> some View {
@@ -2138,14 +2184,59 @@ struct WelcomeView: View {
 }
 
 /// 新建工程的完整选项：工程名 + 从其他工程复制唯一资料库（写作项目不复制）。
+/// 展示「从磁盘任选的工程包」：与「最近工程」列表并列的来源入口，显示文件名与所在目录。
+struct ExternalWorkWell: View {
+    @EnvironmentObject var model: AppModel
+    let url: URL?
+    var placeholder: String = ""
+    let choose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "folder")
+                .font(.system(size: 16))
+                .foregroundColor(model.theme.secondaryText)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(url?.deletingPathExtension().lastPathComponent ?? (placeholder.isEmpty ? L("尚未选择工程包") : placeholder))
+                    .font(.system(size: 12.5, weight: url == nil ? .regular : .medium))
+                    .foregroundColor(url == nil ? model.theme.secondaryText : model.theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let url {
+                    Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 4)
+            Button(url == nil ? L("浏览…") : L("更改…")) { choose() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 8).fill(model.theme.fieldBackground))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(model.theme.hairline, lineWidth: 1))
+    }
+}
+
 struct NewWorkView: View {
     @EnvironmentObject var model: AppModel
-    @State private var name = ""
-    /// 来源工程（单选）。空字符串表示空白资料区。
-    @State private var sourceWorkID = ""
 
-    private var sourceWorks: [WorkInfo] {
-        model.works
+    /// 资料库初始化来源：空白 / 最近工程（下拉列表）/ 文件对话框选择任意工程包。
+    private enum SourceMode: Hashable { case blank, recent, browse }
+
+    @State private var name = ""
+    @State private var mode: SourceMode = .blank
+    @State private var sourceWorkID = ""
+    @State private var browsedURL: URL?
+    @State private var browseError: String?
+
+    /// 「最近工程」候选：排除内置帮助工程（可再生成，不该当模板），按最近使用排序。
+    private var copyableWorks: [WorkInfo] {
+        model.worksByRecentUse.filter { $0.id != HelpProject.workID }
     }
 
     var body: some View {
@@ -2165,22 +2256,48 @@ struct NewWorkView: View {
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { create() }
             }
-            if !sourceWorks.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("资料库初始化"))
-                        .font(.system(size: 11))
-                        .foregroundColor(model.theme.secondaryText)
-                    Text(L("默认是空白资料区（首次打开会创建「我的资料」）。也可以选择一个工程，把它的资料库原样复制到新工程里；复制后两边独立演化，互不影响。"))
-                        .font(.system(size: 11))
-                        .foregroundColor(model.theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Picker(L("来源工程"), selection: $sourceWorkID) {
-                        Text(L("不复制（空白资料区）")).tag("")
-                        ForEach(sourceWorks) { work in
-                            Text(work.name).tag(work.id)
-                        }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("资料库初始化"))
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                Text(L("默认是空白资料区（首次打开会创建「我的资料」）。也可以复制另一个工程的资料库；复制后两边独立演化，互不影响。"))
+                    .font(.system(size: 11))
+                    .foregroundColor(model.theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker(L("资料库初始化"), selection: $mode) {
+                    Text(L("不复制（空白资料区）")).tag(SourceMode.blank)
+                    if !copyableWorks.isEmpty {
+                        Text(L("从最近打开的工程复制")).tag(SourceMode.recent)
                     }
-                    .pickerStyle(.radioGroup)
+                    Text(L("从电脑中选择工程包…")).tag(SourceMode.browse)
+                }
+                .pickerStyle(.radioGroup)
+                if mode == .recent {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("最近打开的工程"))
+                            .font(.system(size: 11))
+                            .foregroundColor(model.theme.secondaryText)
+                        Picker("", selection: $sourceWorkID) {
+                            ForEach(copyableWorks) { work in
+                                Text(work.name).tag(work.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.leading, 18)
+                }
+                if mode == .browse {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let browseError {
+                            Text(browseError)
+                                .font(.system(size: 11))
+                                .foregroundColor(model.theme.aiWarning)
+                        }
+                        ExternalWorkWell(url: browsedURL) { pickExternalPackage() }
+                    }
+                    .padding(.leading, 18)
                 }
             }
             HStack {
@@ -2194,65 +2311,231 @@ struct NewWorkView: View {
         .padding(20)
         .frame(width: 460)
         .background(model.theme.windowBackground)
+        .onChange(of: mode) { _, newMode in
+            browseError = nil
+            switch newMode {
+            case .recent:
+                if sourceWorkID.isEmpty || !copyableWorks.contains(where: { $0.id == sourceWorkID }) {
+                    sourceWorkID = copyableWorks.first?.id ?? ""
+                }
+            case .browse:
+                if browsedURL == nil { pickExternalPackage() }
+                if browsedURL == nil { mode = .blank }
+            case .blank:
+                break
+            }
+        }
+    }
+
+    /// 文件对话框选择任意位置的工程包；取消或选到无效位置时返回 false。
+    @discardableResult
+    private func pickExternalPackage() -> Bool {
+        let panel = NSOpenPanel()
+        panel.title = L("选择工程包")
+        panel.message = L("选择一个 Quill 工程包（.qwproj），把它的资料库复制到新工程")
+        panel.prompt = L("选择")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.canCreateDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        guard WorkStore.isWorkPackage(at: url) else {
+            browseError = L("所选位置不是有效的 Quill 工程包（缺少 work.json）")
+            return false
+        }
+        browsedURL = url.standardizedFileURL
+        browseError = nil
+        return true
     }
 
     private func create() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = model.createWork(name: trimmed.isEmpty ? L("未命名工程") : trimmed,
-                             copyResearchFrom: sourceWorkID.isEmpty ? nil : sourceWorkID)
+        switch mode {
+        case .blank:
+            _ = model.createWork(name: trimmed.isEmpty ? L("未命名工程") : trimmed)
+        case .recent:
+            guard !sourceWorkID.isEmpty else { return }
+            _ = model.createWork(name: trimmed.isEmpty ? L("未命名工程") : trimmed,
+                                 copyResearchFrom: sourceWorkID)
+        case .browse:
+            guard let url = browsedURL else { return }
+            _ = model.createWork(name: trimmed.isEmpty ? L("未命名工程") : trimmed,
+                                 copyResearchFromPackageURL: url)
+        }
     }
 }
 
 /// 事后把其他工程的唯一资料库复制进当前工程（仅当前工程资料库为空时）。
 struct ImportResearchView: View {
     @EnvironmentObject var model: AppModel
+
+    /// 三种并列的资料来源：文库内最近工程 / 从磁盘任选工程包 / 从磁盘任选 Markdown 文件夹。
+    private enum SourceKind: String, CaseIterable, Identifiable {
+        case recent, file, markdownFolder
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .recent: return L("最近工程")
+            case .file: return L("从电脑选择")
+            case .markdownFolder: return L("Markdown 文件夹")
+            }
+        }
+    }
+
+    @State private var sourceKind: SourceKind = .recent
     @State private var sourceWorkID = ""
+    @State private var browsedURL: URL?
+    @State private var browsedFolderURL: URL?
+    @State private var targetHasContent = false
+    @State private var mountFolderName = "外脑"
 
     private var sourceWorks: [WorkInfo] { model.importSourceWorks }
+    private var showMountField: Bool { targetHasContent || sourceKind == .markdownFolder }
+    private var hasSelection: Bool {
+        switch sourceKind {
+        case .file: return browsedURL != nil
+        case .markdownFolder: return browsedFolderURL != nil
+        case .recent: return !sourceWorkID.isEmpty
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L("导入资料库"))
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(model.theme.text)
-            Text(L("把另一个工程的资料库复制到当前工程。原样复制 id 与内容，复制后两边独立演化，互不影响；当前工程的资料库已有资料时不能导入。"))
+            Text(description)
                 .font(.system(size: 11.5))
                 .foregroundColor(model.theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            if sourceWorks.isEmpty {
-                Text(L("文库里还没有其他工程可导入。"))
-                    .font(.system(size: 12))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("资料来源"))
+                    .font(.system(size: 11))
                     .foregroundColor(model.theme.secondaryText)
-            } else {
-                Picker(L("来源工程"), selection: $sourceWorkID) {
-                    ForEach(sourceWorks) { work in
-                        Text(work.name).tag(work.id)
+                Picker("", selection: $sourceKind) {
+                    ForEach(SourceKind.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if sourceKind == .recent {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("最近打开的工程"))
+                            .font(.system(size: 11))
+                            .foregroundColor(model.theme.secondaryText)
+                        Picker("", selection: $sourceWorkID) {
+                            ForEach(sourceWorks) { work in
+                                Text(work.name).tag(work.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else if sourceKind == .file {
+                    ExternalWorkWell(url: browsedURL) { pickExternalPackage() }
+                } else {
+                    ExternalWorkWell(url: browsedFolderURL, placeholder: L("尚未选择文件夹")) {
+                        pickMarkdownFolder()
                     }
                 }
-                .pickerStyle(.radioGroup)
             }
+
+            if showMountField {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("导入到文件夹"))
+                        .font(.system(size: 11))
+                        .foregroundColor(model.theme.secondaryText)
+                    TextField(L("外脑"), text: $mountFolderName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5))
+                    Text(L("名字可以自己起；导入后也能在资料栏里双击文件夹改名。"))
+                        .font(.system(size: 10.5))
+                        .foregroundColor(model.theme.secondaryText)
+                }
+            }
+
             HStack {
                 Spacer()
                 Button(L("取消")) { model.importResearchSheetVisible = false }
                     .keyboardShortcut(.cancelAction)
-                Button(L("导入")) { performImport() }
+                Button(L(showMountField ? "合并导入" : "导入")) { performImport() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(sourceWorkID.isEmpty)
+                    .disabled(!hasSelection)
             }
         }
         .padding(20)
         .frame(width: 460)
         .background(model.theme.windowBackground)
         .onAppear {
-            if sourceWorkID.isEmpty, let first = sourceWorks.first {
-                sourceWorkID = first.id
+            targetHasContent = model.targetLibraryHasContent
+            if sourceWorks.isEmpty {
+                sourceKind = .file
+            } else if sourceWorkID.isEmpty {
+                sourceWorkID = sourceWorks.first?.id ?? ""
             }
         }
     }
 
-    private func performImport() {
-        if model.importResearchLibrary(from: sourceWorkID) {
-            model.importResearchSheetVisible = false
+    private var description: String {
+        if sourceKind == .markdownFolder {
+            return L("把文件夹里的 .md 文件导入资料库：子文件夹原样映射为目录树，整体并入「导入到文件夹」下；图片随引用自动收进资料库，找不到的图片会留占位并写入报告。")
         }
+        return targetHasContent
+            ? L("当前工程已有资料：外来资料库将整体合并进「导入到文件夹」下的文件夹（同 id 资料保留当前工程那份），导入后可再改名。")
+            : L("从另一个工程复制其资料库到当前工程。原样复制 id 与内容，复制后两边独立演化，互不影响；仅当前工程资料库为空时可用。")
+    }
+
+    @discardableResult
+    private func pickExternalPackage() -> Bool {
+        let panel = NSOpenPanel()
+        panel.title = L("选择工程包")
+        panel.message = L("选择一个 Quill 工程包（.qwproj），把它的资料库复制到当前工程")
+        panel.prompt = L("选择")
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.canCreateDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        guard WorkStore.isWorkPackage(at: url) else {
+            model.statusText = L("所选位置不是有效的 Quill 工程包（缺少 work.json）")
+            return false
+        }
+        browsedURL = url.standardizedFileURL
+        return true
+    }
+
+    @discardableResult
+    private func pickMarkdownFolder() -> Bool {
+        let panel = NSOpenPanel()
+        panel.title = L("选择 Markdown 文件夹")
+        panel.message = L("选择一个包含 .md 文件的文件夹；子文件夹结构会原样映射为资料库目录树")
+        panel.prompt = L("选择")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        browsedFolderURL = url.standardizedFileURL
+        return true
+    }
+
+    private func performImport() {
+        let ok: Bool
+        switch sourceKind {
+        case .file:
+            guard let url = browsedURL else { return }
+            ok = model.importResearchLibrary(fromPackageURL: url,
+                                             mountFolderName: targetHasContent ? mountFolderName : nil)
+        case .markdownFolder:
+            guard let url = browsedFolderURL else { return }
+            ok = model.importMarkdownFolder(at: url, mountFolderName: mountFolderName)
+        case .recent:
+            ok = model.importResearchLibrary(from: sourceWorkID,
+                                             mountFolderName: targetHasContent ? mountFolderName : nil)
+        }
+        if ok { model.importResearchSheetVisible = false }
     }
 }
