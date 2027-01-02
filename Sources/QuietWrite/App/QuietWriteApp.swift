@@ -324,20 +324,19 @@ struct QuietWriteCommands: Commands {
             .disabled(model.currentWork == nil)
         }
 
-        CommandMenu("视图") {
+        // 系统「显示」菜单（View）下提供主题列表，切换更快；用 Toggle 让当前主题带系统勾选标记。
+        CommandGroup(after: .toolbar) {
             Menu(L("主题")) {
                 ForEach(ThemeName.allCases, id: \.self) { name in
-                    Button {
-                        model.setTheme(name)
-                    } label: {
-                        if model.settings.theme == name {
-                            Label(name.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(name.displayName)
+                    Toggle(name.displayName, isOn: Binding(
+                        get: { model.settings.theme == name },
+                        set: { isOn in
+                            if isOn { model.setTheme(name) }
                         }
-                    }
+                    ))
                 }
             }
+            Divider()
             Button(L("显示 / 隐藏侧栏")) {
                 model.toggleSidebar()
             }

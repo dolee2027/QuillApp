@@ -264,6 +264,10 @@ public enum ThemeName: String, Codable, CaseIterable, Sendable {
     case snow
     case ink
     case celadon
+    case ziye
+    case juanben
+    case xingkong
+    case qingniao
 
     public var displayName: String {
         switch self {
@@ -271,6 +275,10 @@ public enum ThemeName: String, Codable, CaseIterable, Sendable {
         case .snow: return "雪白"
         case .ink: return "夜墨"
         case .celadon: return "青瓷"
+        case .ziye: return "子夜"
+        case .juanben: return "绢本"
+        case .xingkong: return "星空"
+        case .qingniao: return "青鸟"
         }
     }
 }

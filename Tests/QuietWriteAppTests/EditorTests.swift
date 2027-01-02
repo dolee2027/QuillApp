@@ -912,7 +912,7 @@ struct FocusPaperTests {
             Paragraph(style: .quote, text: "深度工作是一种在无干扰状态下进行专注职业活动的能力，这种能力正变得越来越稀缺，同时也越来越有价值。"),
             Paragraph(style: .body, text: "Newport 指出，专注本身就是一种需要训练的稀缺能力。对写作者来说，保护注意力不只是提高效率，更是在保护观点的密度。"),
         ])
-        for name in [ThemeName.paper, .snow, .ink, .celadon] {
+        for name in [ThemeName.paper, .snow, .ink, .celadon, .ziye, .juanben, .xingkong, .qingniao] {
             let theme = AppTheme.named(name)
             let h = makeHarness(theme: theme)
             h.tv.qwTheme = theme

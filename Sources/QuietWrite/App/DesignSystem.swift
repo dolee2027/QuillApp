@@ -152,14 +152,76 @@ struct AppTheme: Equatable {
         removedHex: 0xF0DCD5, floatingHex: 0xE6EFE9, deskHex: 0xD4E2D8
     )
 
+    /// 子夜：靛蓝夜色纸面配低饱和旧金，沉静而不失温度。
+    static let ziye = AppTheme(
+        name: .ziye, isDark: true,
+        windowHex: 0x131720, editorHex: 0x1A202B, sidebarHex: 0x10131B,
+        textHex: 0xE5E2D9, secondaryHex: 0x8891A2, accentHex: 0xC4A771,
+        hairlineHex: 0x242C3A, selectionHex: 0x293446, quoteRuleHex: 0x586680,
+        fieldHex: 0x1E2531, userBubbleHex: 0x232B3A, addedHex: 0x1E2D2A,
+        removedHex: 0x32242B, floatingHex: 0x1D2430, deskHex: 0x0C0F15
+    )
+
+    /// 绢本：宋画绢本，暖象牙纸面、石青强调与深青灰专注桌面，专注模式另有纸面与桌面肌理。
+    static let juanben = AppTheme(
+        name: .juanben, isDark: false,
+        windowHex: 0xE3DBC8, editorHex: 0xF6F1E2, sidebarHex: 0xDBD2BC,
+        textHex: 0x2A2621, secondaryHex: 0x756A56, accentHex: 0x3E5E70,
+        hairlineHex: 0xDDD3BD, selectionHex: 0xD5DEDC, quoteRuleHex: 0xA2B4B3,
+        fieldHex: 0xEFE8D5, userBubbleHex: 0xE4DDC8, addedHex: 0xE0E4D0,
+        removedHex: 0xEEDFD3, floatingHex: 0xEDE5D1, deskHex: 0x3A4A50
+    )
+
+    /// 星空：梵高星月夜的深靛夜色与暖金星光；单一深蓝细绒桌面，纸面干净安静。
+    static let xingkong = AppTheme(
+        name: .xingkong, isDark: true,
+        windowHex: 0x131927, editorHex: 0x1C2334, sidebarHex: 0x111621,
+        textHex: 0xE3E0D6, secondaryHex: 0x9099AE, accentHex: 0xD2AB62,
+        hairlineHex: 0x2F3648, selectionHex: 0x30345A, quoteRuleHex: 0x5F7F8A,
+        fieldHex: 0x20273A, userBubbleHex: 0x242C42, addedHex: 0x1E3238,
+        removedHex: 0x362A38, floatingHex: 0x1B2234, deskHex: 0x0A0F1A
+    )
+
+    /// 青鸟：洛朗桑《三只青鸟》的雾绿、长春花蓝与灰粉；干净珍珠纸配细绒雾绿桌面。
+    static let qingniao = AppTheme(
+        name: .qingniao, isDark: false,
+        windowHex: 0xD7DFD6, editorHex: 0xF4F2EB, sidebarHex: 0xCCD7CD,
+        textHex: 0x2C3832, secondaryHex: 0x5B6960, accentHex: 0x54609A,
+        hairlineHex: 0xD2D9D0, selectionHex: 0xD8D4E9, quoteRuleHex: 0xABACCB,
+        fieldHex: 0xE9EAE0, userBubbleHex: 0xE8DAD4, addedHex: 0xDCE5D7,
+        removedHex: 0xEEDAD5, floatingHex: 0xEEE3DD, deskHex: 0x4C6155
+    )
+
+    /// 纸面与桌面的完成度：决定专注模式纸张质感与桌面肌理。
+    var finish: ThemeFinish {
+        switch name {
+        case .juanben: return .silk
+        case .xingkong: return .starryNight
+        case .qingniao: return .blueBird
+        default: return .plain
+        }
+    }
+
     static func named(_ name: ThemeName) -> AppTheme {
         switch name {
         case .paper: return .paper
         case .snow: return .snow
         case .ink: return .ink
         case .celadon: return .celadon
+        case .ziye: return .ziye
+        case .juanben: return .juanben
+        case .xingkong: return .xingkong
+        case .qingniao: return .qingniao
         }
     }
+}
+
+/// 主题的纸面/桌面完成度：纯平、绢本织纹、星空夜绒、青鸟粉纸。
+enum ThemeFinish {
+    case plain
+    case silk
+    case starryNight
+    case blueBird
 }
 
 enum FontLibrary {

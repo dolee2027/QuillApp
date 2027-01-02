@@ -55,21 +55,44 @@ final class EditorContainerView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let finish = theme.finish
         guard let sheet = sheetRect else {
             theme.nsEditorBackground.setFill()
             bounds.fill()
+            switch finish {
+            case .silk:
+                PaperTexture.drawPaperGrain(in: bounds, ctx: ctx)
+            case .starryNight:
+                StarryNightTexture.drawPaperGrain(in: bounds, ctx: ctx)
+            case .blueBird:
+                BlueBirdTexture.drawPaperGrain(in: bounds, ctx: ctx)
+            case .plain:
+                break
+            }
             return
         }
         // Desk around the sheet
         theme.nsDeskBackground.setFill()
         bounds.fill()
-        // Paper with a soft shadow so it reads as a physical sheet on the desk
-        let shadowAlpha: CGFloat = theme.isDark ? 0.55 : 0.16
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 24, color: NSColor.black.withAlphaComponent(shadowAlpha).cgColor)
-        ctx.setFillColor(theme.nsEditorBackground.cgColor)
-        ctx.fill(sheet)
-        ctx.restoreGState()
+        switch finish {
+        case .plain:
+            // Paper with a soft shadow so it reads as a physical sheet on the desk
+            let shadowAlpha: CGFloat = theme.isDark ? 0.55 : 0.16
+            ctx.saveGState()
+            ctx.setShadow(offset: .zero, blur: 24, color: NSColor.black.withAlphaComponent(shadowAlpha).cgColor)
+            ctx.setFillColor(theme.nsEditorBackground.cgColor)
+            ctx.fill(sheet)
+            ctx.restoreGState()
+        case .silk:
+            PaperTexture.drawDesk(in: bounds, ctx: ctx)
+            PaperTexture.drawSheet(in: sheet, theme: theme, ctx: ctx)
+        case .starryNight:
+            StarryNightTexture.drawDesk(in: bounds, ctx: ctx)
+            StarryNightTexture.drawSheet(in: sheet, theme: theme, ctx: ctx)
+        case .blueBird:
+            BlueBirdTexture.drawDesk(in: bounds, ctx: ctx)
+            BlueBirdTexture.drawSheet(in: sheet, theme: theme, ctx: ctx)
+        }
         // Crisp paper edges；专注态顶部被刘海带隔开，纸的上沿同样需要一条细边收口。
         theme.nsHairline.setFill()
         NSRect(x: sheet.minX, y: sheet.minY, width: sheet.width, height: 1).fill()
