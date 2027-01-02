@@ -62,8 +62,9 @@ git fetch --tags
 | 0.5.19 | 35 | `v0.5.19` | 2027-01-02 | `Quill-0.5.19-macOS-universal.zip` | Word 版 pandoc AST 解析与编号层级还原、「编辑 → 文本整理」菜单与导入时整理、撤销批次、AI 逐段深度整理、资料栏排序、资料侧 Scrivenings 合并显示与项目/资料统一轻分隔线；Universal（x86_64 + arm64）；SHA-256 `481783e8cb8a91c029eab4bf073189407ff9d6dd0ededf5c3c1f89f1d738bc24`；ad-hoc 签名、未公证 |
 | 0.5.20 | 36 | `v0.5.20` | 2027-01-02 | `Quill-0.5.20-macOS-universal.zip` | 新增子夜、绢本、星空、青鸟四套主题与专注模式专属纸面/桌面细绒质感；「显示 → 主题」菜单带系统勾选；绢本纸纹减淡；AI 输入区 `@` / `/` 弹层浮于输入卡片上方；Universal（x86_64 + arm64）；SHA-256 `0c9382af01ba62c2c0e7e68915573d1e82eaaf1a3c53be848aa0a55d0c3ba5ac`；ad-hoc 签名、未公证 |
 | 0.5.21 | 37 | `v0.5.21` | 2027-01-02 | `Quill-0.5.21-macOS-universal.zip` | 资料文件夹拖放移动（拖到文件夹移入、拖到空白区移到根目录、右键「移到文件夹」）；修复资料栏文件夹与资料高亮并存的多选观感；Universal（x86_64 + arm64）；SHA-256 `602541144cabd467fe521dc5cc7c8ab8eae92045d1f49f49d5666be2dcc4d13e`；ad-hoc 签名、未公证 |
+| 0.5.22 | 38 | `v0.5.22` | 2027-01-02 | `Quill-0.5.22-macOS-universal.zip` | 行内命名点击输入框外即提交（项目侧栏、资料文件夹、项目名、正文标题）；移除打字时的当前行背景色与「当前行高亮」设置；Universal（x86_64 + arm64）；SHA-256 `c0bd27a8fd51c229a79f85b13a8998474b86cd45222c7711c4c2665ac1dcca5b`；ad-hoc 签名、未公证 |
 
-> 当前 `main` 的 `VERSION` 为 `0.5.21`（build 37），已发布 tag `v0.5.21`、GitHub Release 与 `Quill-0.5.21-macOS-universal.zip`；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
+> 当前 `main` 的 `VERSION` 为 `0.5.22`（build 38），已发布 tag `v0.5.22`、GitHub Release 与 `Quill-0.5.22-macOS-universal.zip`；旧版 Release 已清理，仅保留最新版；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
 
 ## 注意事项
 
