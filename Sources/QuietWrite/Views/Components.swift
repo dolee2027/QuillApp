@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import SwiftUI
+import AppKit
 import QuietWriteCore
 
 struct HLine: View {
@@ -380,5 +381,75 @@ struct EmptyStateHint: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+
+// MARK: - 行内重命名：点击输入框外即提交
+
+/// 行内重命名时监听鼠标按下：点到当前输入框之外的任何位置就立即以当前内容提交命名，无需再按回车。
+struct OutsideClickCommitMonitor: NSViewRepresentable {
+    let isActive: Bool
+    let onCommit: () -> Void
+
+    final class Coordinator {
+        var monitor: Any?
+        var onCommit: (() -> Void)?
+
+        func removeMonitor() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        deinit { removeMonitor() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        view.isHidden = true
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onCommit = onCommit
+        if isActive, context.coordinator.monitor == nil {
+            context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak coordinator = context.coordinator] event in
+                guard let coordinator else { return event }
+                if !Self.isInsideActiveField(event), let commit = coordinator.onCommit {
+                    // 让本次点击先送达目标位置，再提交命名，不吞掉用户点击。
+                    DispatchQueue.main.async { commit() }
+                }
+                return event
+            }
+        } else if !isActive {
+            context.coordinator.removeMonitor()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.removeMonitor()
+    }
+
+    /// 点击是否落在当前正在编辑的文本框内部（框内点击用于移动光标、选择文字，不提交）。
+    private static func isInsideActiveField(_ event: NSEvent) -> Bool {
+        guard let fieldEditor = event.window?.firstResponder as? NSTextView,
+              let field = fieldEditor.delegate as? NSTextField else { return false }
+        let rect = field.convert(field.bounds, to: nil)
+        return rect.contains(event.locationInWindow)
+    }
+}
+
+extension View {
+    /// 行内命名输入框：点到输入框外即自动以当前内容提交。
+    func commitOnOutsideClick(isActive: Bool, commit: @escaping () -> Void) -> some View {
+        background(
+            OutsideClickCommitMonitor(isActive: isActive, onCommit: commit)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        )
     }
 }

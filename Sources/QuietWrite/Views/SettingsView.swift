@@ -281,7 +281,6 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 9) {
                     toggleRow(L("首行缩进"), subtitle: L("中文段落首行缩进两字；关闭后建议把段间距调大。"), isOn: settingBinding(\.firstLineIndent))
                     toggleRow(L("打字机滚动"), subtitle: L("内容超过半屏后，输入时让光标所在行保持在屏幕正中。"), isOn: settingBinding(\.typewriterScrolling))
-                    toggleRow(L("当前行高亮"), subtitle: L("在正文中淡淡标出光标所在的一行。"), isOn: settingBinding(\.currentLineHighlight))
                     toggleRow(L("顶部栏自动隐藏"), subtitle: L("像 Word 一样，鼠标离开窗口顶部时收起系统菜单栏（Quill / 文件 / 编辑 …）、窗口红绿灯按钮与第一排导航栏（项目菜单 / 视图切换 / 主题 / 专注 / AI / 设置），移回屏幕顶部时恢复；文档工具栏始终保留。"), isOn: Binding(
                         get: { model.settings.autoHideTopBars },
                         set: { value in

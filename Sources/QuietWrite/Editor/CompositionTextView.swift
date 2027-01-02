@@ -50,7 +50,6 @@ final class CompositionTextView: NSTextView {
     var assetsDir: URL?
     var columnWidth: CGFloat = CGFloat(AppSettings.defaultColumnWidth)
     var isTypewriterEnabled = false
-    var isCurrentLineHighlightEnabled = true
     /// 当前段之外的淡化强度（0...1）。
     var focusDimLevel: Double = 0
     /// 焦点模式：只亮起光标所在的行 / 句 / 段，其余文字淡化。
@@ -133,7 +132,7 @@ final class CompositionTextView: NSTextView {
     override func setSelectedRange(_ charRange: NSRange) {
         super.setSelectedRange(charRange)
         if !isTrackingMouseSelection { dismissSelectionPrompt() }
-        if focusHighlight != .off || isCurrentLineHighlightEnabled { needsDisplay = true }
+        if focusHighlight != .off { needsDisplay = true }
     }
 
     override func setSelectedRange(_ charRange: NSRange,
@@ -141,7 +140,7 @@ final class CompositionTextView: NSTextView {
                                    stillSelecting stillSelectingFlag: Bool) {
         super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelectingFlag)
         if !isTrackingMouseSelection { dismissSelectionPrompt() }
-        if focusHighlight != .off || isCurrentLineHighlightEnabled { needsDisplay = true }
+        if focusHighlight != .off { needsDisplay = true }
     }
 
     // MARK: - Selection prompt (mouse drag only)
@@ -551,7 +550,6 @@ final class CompositionTextView: NSTextView {
         qwTheme = theme
         columnWidth = CGFloat(settings.columnWidth)
         isTypewriterEnabled = settings.typewriterScrolling
-        isCurrentLineHighlightEnabled = settings.currentLineHighlight
         focusDimLevel = settings.focusDimLevel
         focusHighlight = settings.focusHighlight
         insertionPointColor = theme.nsAccent
@@ -1730,12 +1728,6 @@ final class CompositionTextView: NSTextView {
                 NSBezierPath(rect: ruleRect).fill()
             }
         }
-
-        if isCurrentLineHighlightEnabled, let lineRect = caretLineRect() {
-            let highlight = NSRect(x: origin.x - 18, y: lineRect.minY, width: max(0, textContainer.size.width + 36), height: lineRect.height)
-            qwTheme.nsAccent.withAlphaComponent(0.035).setFill()
-            NSBezierPath(rect: highlight).fill()
-        }
     }
 
     /// 合并显示时两篇文档（卷 / 小节 / 资料）之间的轻分隔：
@@ -1880,20 +1872,6 @@ final class CompositionTextView: NSTextView {
             start = prevRange.location
         }
         return count
-    }
-
-    private func caretLineRect() -> NSRect? {
-        guard let layoutManager, let storage = textStorage, storage.length > 0 else { return nil }
-        let origin = textContainerOrigin
-        let caret = selectedRange().location
-        let index = caret >= storage.length ? storage.length - 1 : max(0, caret)
-        let glyph = layoutManager.glyphIndexForCharacter(at: index)
-        guard glyph < layoutManager.numberOfGlyphs else {
-            let extra = layoutManager.extraLineFragmentRect
-            return extra.height > 0 ? extra.offsetBy(dx: origin.x, dy: origin.y) : nil
-        }
-        let rect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        return rect.offsetBy(dx: origin.x, dy: origin.y)
     }
 }
 

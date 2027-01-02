@@ -309,7 +309,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var columnWidth: Double = AppSettings.defaultColumnWidth
     public var firstLineIndent: Bool = true
     public var typewriterScrolling: Bool = true
-    public var currentLineHighlight: Bool = true
     public var autoHideTopBars: Bool = true
     public var showStatusBar: Bool = true
     /// 当前段之外的淡化程度（0 = 不淡化，1 = 最强）。
@@ -390,7 +389,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         columnWidth = try c.decodeIfPresent(Double.self, forKey: .columnWidth) ?? Self.defaultColumnWidth
         firstLineIndent = try c.decodeIfPresent(Bool.self, forKey: .firstLineIndent) ?? true
         typewriterScrolling = try c.decodeIfPresent(Bool.self, forKey: .typewriterScrolling) ?? true
-        currentLineHighlight = try c.decodeIfPresent(Bool.self, forKey: .currentLineHighlight) ?? true
         autoHideTopBars = try c.decodeIfPresent(Bool.self, forKey: .autoHideTopBars) ?? true
         showStatusBar = try c.decodeIfPresent(Bool.self, forKey: .showStatusBar) ?? true
         let savedDim = try c.decodeIfPresent(Double.self, forKey: .focusDimLevel) ?? Self.defaultFocusDimLevel

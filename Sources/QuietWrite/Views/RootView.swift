@@ -578,6 +578,7 @@ struct TopBar: View {
                     .onChange(of: projectRenameFocused) { _, focused in
                         if !focused { commitProjectRename() }
                     }
+                    .commitOnOutsideClick(isActive: renamingProjectInPlace) { commitProjectRename() }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 4).fill(model.theme.fieldBackground))
@@ -1732,6 +1733,10 @@ struct DocumentHeaderBar: View {
                         commitTitle()
                         titleFocused = false
                         focusActiveEditor()
+                    }
+                    .commitOnOutsideClick(isActive: titleFocused) {
+                        commitTitle()
+                        titleFocused = false
                     }
                     .onChange(of: titleFocused) { _, focused in
                         if focused {

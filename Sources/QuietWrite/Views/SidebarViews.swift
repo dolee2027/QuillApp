@@ -291,11 +291,15 @@ struct BinderRow: View {
                 .font(.system(size: 13))
                 .foregroundColor(model.theme.text)
                 .focused($renameFocused)
+                .onAppear { renameFocused = true }
                 .onSubmit { model.finishRenaming() }
                 .onChange(of: renameFocused) { _, focused in
                     if !focused && model.renamingNodeID == row.node.id {
                         model.finishRenaming()
                     }
+                }
+                .commitOnOutsideClick(isActive: model.renamingNodeID == row.node.id) {
+                    model.finishRenaming()
                 }
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
@@ -1046,6 +1050,7 @@ struct ResearchFolderRow: View {
                     .onChange(of: renameFocused) { _, focused in
                         if !focused { onSubmitRename() }
                     }
+                    .commitOnOutsideClick(isActive: isRenaming) { onSubmitRename() }
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(model.theme.fieldBackground))
