@@ -578,6 +578,11 @@ final class AppModel: ObservableObject {
         isNoteWorkspace && noteSessionIDs.count > 1
     }
 
+    /// 资料区是否正在以「文件夹」为单位合并显示（文件夹视图只高亮文件夹行本身）。
+    var isNoteFolderSession: Bool {
+        isNoteWorkspace && noteSessionFolder != nil
+    }
+
     /// 当前资料工作区在标题栏 / 导出名 / AI 面板中显示的名称。
     var noteWorkspaceTitle: String {
         if isNoteGroupSession {
@@ -598,14 +603,22 @@ final class AppModel: ObservableObject {
         researchSelectedNoteIDs = []
     }
 
-    /// 资料栏某一行是否应显示选中态（合并显示来自文件夹时只高亮文件夹）。
+    /// 资料栏某一行是否应显示选中态（文件夹合并视图只高亮文件夹，不再同时高亮资料）。
     func isNoteRowSelected(_ noteID: String) -> Bool {
         guard isNoteWorkspace else { return false }
-        if isNoteGroupSession {
-            if noteSessionFolder != nil { return false }
-            return noteSessionIDs.contains(noteID)
+        if isNoteFolderSession { return false }
+        if isNoteGroupSession { return noteSessionIDs.contains(noteID) }
+        if noteDraft?.id == noteID { return true }
+        return noteSessionIDs.count == 1 && noteSessionIDs[0] == noteID
+    }
+
+    /// 资料栏某个文件夹行是否应显示选中态：文件夹视图选中对应文件夹，单条资料 / 多选资料时不高亮文件夹。
+    func isResearchFolderSelected(_ path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        if isNoteWorkspace {
+            return isNoteFolderSession && noteSessionFolder == path
         }
-        return noteDraft?.id == noteID
+        return currentResearchFolder == path
     }
 
     func applySettings(_ newSettings: AppSettings) {
@@ -3152,6 +3165,60 @@ final class AppModel: ObservableObject {
         } catch {
             statusText = LF("移动失败：%@", error.localizedDescription)
         }
+    }
+
+    /// 移动资料文件夹（含其中全部子文件夹与资料）到目标文件夹；`parentPath` 为空表示根目录。
+    func moveResearchFolder(path: String, toParent parentPath: String) {
+        guard !path.isEmpty else { return }
+        if parentPath == path || parentPath.hasPrefix(path + "/") {
+            statusText = L("不能把文件夹移到它自己或子文件夹里")
+            return
+        }
+        flushNoteDraftIfNeeded()
+        do {
+            let oldPath = path
+            let newPath = try researchStore.moveFolder(projectID: currentResearchID,
+                                                       path: oldPath,
+                                                       toParent: parentPath)
+            guard newPath != oldPath else { return }
+            let loaded = try researchStore.loadAll()
+            let oldPrefix = oldPath + "/"
+            if currentResearchFolder == oldPath || currentResearchFolder.hasPrefix(oldPrefix) {
+                currentResearchFolder = newPath + currentResearchFolder.dropFirst(oldPath.count)
+            }
+            if let folder = noteSessionFolder, folder == oldPath || folder.hasPrefix(oldPrefix) {
+                noteSessionFolder = newPath + folder.dropFirst(oldPath.count)
+            }
+            notes = loaded
+            reloadResearchFolders()
+            if let draftID = noteDraft?.id, let refreshed = loaded.first(where: { $0.id == draftID }) {
+                noteDraft = refreshed
+            }
+            let name = oldPath.split(separator: "/").last.map(String.init) ?? oldPath
+            let target = parentPath.isEmpty ? L("根目录") : parentPath
+            statusText = LF("已将「%@」移到「%@」", name, target)
+        } catch {
+            statusText = LF("移动文件夹失败：%@", error.localizedDescription)
+        }
+    }
+
+    /// 资料侧栏拖放：接受资料（`ai-note:<id>`）与文件夹（`ai-folder:<path>`），移到目标文件夹（空串为根目录）。
+    @discardableResult
+    func dropResearchItems(_ items: [String], into folder: String) -> Bool {
+        guard let first = items.first else { return false }
+        if first.hasPrefix("ai-note:") {
+            let noteID = String(first.dropFirst("ai-note:".count))
+            guard notes.contains(where: { $0.id == noteID }) else { return false }
+            moveNoteToFolder(noteID: noteID, folder: folder)
+            return true
+        }
+        if first.hasPrefix("ai-folder:") {
+            let path = String(first.dropFirst("ai-folder:".count))
+            guard !path.isEmpty, path != folder, !folder.hasPrefix(path + "/") else { return false }
+            moveResearchFolder(path: path, toParent: folder)
+            return true
+        }
+        return false
     }
 
     func backlinks(for noteID: String) -> [BacklinkItem] {

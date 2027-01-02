@@ -550,10 +550,16 @@ public enum EnglishStrings {
         "%d 条资料": "%d notes",
         "这个文件夹里还没有资料": "No notes in this folder yet",
         "合并显示时请先打开单条资料再整理。": "Open a single note before tidying while multiple notes are shown together.",
-        "资料文件夹 · 点击合并显示其中全部资料；右键可新建、重命名或删除；双击可直接改名":
-            "Research folder · click to show all its notes as one document; right-click to create, rename, or delete; double-click to rename",
+        "资料文件夹 · 点击合并显示其中全部资料；拖动可移动位置，右键可新建、重命名或删除；双击可直接改名":
+            "Research folder · click to show all its notes as one document; drag to move; right-click to create, rename, or delete; double-click to rename",
         "连续显示全部资料": "Show All Notes as One",
         "与所选资料合并显示（⌘/⇧ 点选）": "Show Together with Selected Notes (⌘/⇧ click)",
+        "移到文件夹": "Move to Folder",
+        "根目录": "Top Level",
+        "移到根目录": "Move to Top Level",
+        "不能把文件夹移到它自己或子文件夹里": "A folder cannot be moved into itself or one of its subfolders",
+        "已将「%@」移到「%@」": "Moved \"%@\" to \"%@\"",
+        "移动文件夹失败：%@": "Failed to move folder: %@",
     ]
 
     public static let table: [String: String] = baseTable.merging(generatedTable) { base, _ in base }

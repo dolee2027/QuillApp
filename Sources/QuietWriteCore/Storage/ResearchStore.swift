@@ -935,6 +935,59 @@ public final class ResearchStore {
         return parentPath.isEmpty ? candidate : parentPath + "/" + candidate
     }
 
+    /// 移动文件夹（连同其中的子文件夹与全部资料）到另一个文件夹下；`toParent` 为空表示根目录。
+    /// 返回移动后的新路径；目标非法或无需移动时返回原路径。
+    @discardableResult
+    public func moveFolder(projectID: String, path: String, toParent parentPath: String) throws -> String {
+        let oldPath = Self.sanitizeFolderPath(path)
+        let targetPath = Self.sanitizeFolderPath(parentPath)
+        guard !oldPath.isEmpty else { return "" }
+        if targetPath == oldPath || targetPath.hasPrefix(oldPath + "/") {
+            return oldPath
+        }
+        let components = oldPath.split(separator: "/").map(String.init)
+        let currentParentPath = components.dropLast().joined(separator: "/")
+        if currentParentPath == targetPath {
+            return oldPath
+        }
+        let (_, dir) = try resolveLibraryForWrite(project: projectID)
+        let store = outlineStore(for: dir)
+        var outline = try store.load()
+        guard let found = findFolderNode(in: outline, path: oldPath) else { return oldPath }
+        let targetParentID: String?
+        if targetPath.isEmpty {
+            targetParentID = nil
+        } else {
+            if findFolderNode(in: outline, path: targetPath) == nil {
+                ensureFolderPath(targetPath, in: &outline)
+            }
+            targetParentID = findFolderNode(in: outline, path: targetPath)?.node.id
+        }
+        let siblings: [OutlineNode]
+        if let targetParentID, let parent = OutlineTree.node(in: outline, id: targetParentID) {
+            siblings = parent.children
+        } else {
+            siblings = outline
+        }
+        var finalTitle = found.node.title
+        if siblings.contains(where: { $0.kind == .folder && $0.title == finalTitle && $0.id != found.node.id }) {
+            let base = finalTitle
+            var suffix = 2
+            while siblings.contains(where: { $0.kind == .folder && $0.title == "\(base) \(suffix)" }) {
+                suffix += 1
+            }
+            finalTitle = "\(base) \(suffix)"
+        }
+        if finalTitle != found.node.title {
+            OutlineTree.update(&outline, id: found.node.id) { $0.title = finalTitle }
+        }
+        guard OutlineTree.move(&outline, nodeID: found.node.id, toParentID: targetParentID, at: nil) else {
+            return oldPath
+        }
+        try store.save(outline)
+        return targetPath.isEmpty ? finalTitle : targetPath + "/" + finalTitle
+    }
+
     /// 删除文件夹及其内部所有资料（正文一并删除）。
     public func deleteFolder(projectID: String, path: String) throws {
         let sanitized = Self.sanitizeFolderPath(path)

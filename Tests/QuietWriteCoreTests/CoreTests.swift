@@ -388,6 +388,41 @@ struct StorageTests {
         #expect(try store.loadAll().count == 2)
     }
 
+    @Test func moveResearchFolderMovesSubtreeAndKeepsChildren() throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = LibraryLayout(root: root)
+        let store = ResearchStore(layout: layout)
+        let project = try store.createProject(name: "移动测试")
+        let temporary = try store.createFolder(projectID: project.id,
+                                               parentFolder: "读书笔记", name: "临时")
+        let nested = try store.createFolder(projectID: project.id,
+                                            parentFolder: temporary, name: "临时笔记")
+        let note = Note(title: "金字塔原理", project: project.id, folder: nested, body: "正文")
+        _ = try store.save(note)
+        let archive = try store.createFolder(projectID: project.id, name: "归档")
+        let archiveTemporary = try store.createFolder(projectID: project.id,
+                                                      parentFolder: archive, name: "临时")
+        #expect(archiveTemporary == "归档/临时")
+
+        // 同名冲突时自动重命名，不覆盖已有文件夹。
+        let moved = try store.moveFolder(projectID: project.id, path: temporary, toParent: archive)
+        #expect(moved == "归档/临时 2")
+        #expect(store.load(id: note.id)?.folder == "归档/临时 2/临时笔记")
+        #expect(!store.folders(inProject: project.id).contains(temporary))
+
+        // 根目录：拖到根后与读书笔记、归档平级。
+        let movedToRoot = try store.moveFolder(projectID: project.id, path: moved, toParent: "")
+        #expect(movedToRoot == "临时 2")
+        #expect(store.load(id: note.id)?.folder == "临时 2/临时笔记")
+        #expect(store.folders(inProject: project.id).contains("临时 2/临时笔记"))
+
+        // 不能移到自身或子文件夹中。
+        let rejected = try store.moveFolder(projectID: project.id, path: "临时 2", toParent: "临时 2/临时笔记")
+        #expect(rejected == "临时 2")
+        #expect(store.load(id: note.id)?.folder == "临时 2/临时笔记")
+    }
+
     @Test func legacyNotesMigrateToDefaultResearchProject() throws {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }

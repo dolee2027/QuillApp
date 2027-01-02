@@ -594,6 +594,7 @@ struct ResearchSidebarView: View {
     @State private var dialogText = ""
     @State private var renamingFolderPath: String? = nil
     @State private var folderRenameText = ""
+    @State private var rootDropTargeted = false
 
     private struct TreeRow: Identifiable {
         enum Content {
@@ -829,44 +830,68 @@ struct ResearchSidebarView: View {
         } else if projectNotes.isEmpty && treeRows.isEmpty {
             emptyState
         } else {
-            ScrollView {
-                LazyVStack(spacing: 1) {
-                    ForEach(treeRows) { row in
-                        switch row.content {
-                        case .folder(let path):
-                            ResearchFolderRow(
-                                path: path,
-                                name: Self.lastComponent(of: path),
-                                depth: row.depth,
-                                isCollapsed: collapsed.contains(path),
-                                isSelected: isFolderSelected(path),
-                                isRenaming: renamingFolderPath == path,
-                                renamingText: $folderRenameText,
-                                onToggle: { toggleCollapse(path) },
-                                onSelect: { model.openResearchFolder(path) },
-                                onBeginRename: {
-                                    folderRenameText = Self.lastComponent(of: path)
-                                    renamingFolderPath = path
-                                },
-                                onSubmitRename: { commitFolderRename(path: path) },
-                                onNewNote: { kind in model.newNote(kind: kind, inFolder: path) },
-                                onNewFolder: { beginNewFolder(parent: path) },
-                                onDelete: {
-                                    let prefix = path + "/"
-                                    let count = model.notes.filter { $0.project == model.currentResearchID && ($0.folder == path || $0.folder.hasPrefix(prefix)) }.count
-                                    dialog = .deleteFolder(path: path, count: count)
-                                }
-                            )
-                        case .note(let note):
-                            NoteRow(note: note, depth: row.depth,
-                                    onRename: { beginDialog(.renameNote(id: $0)) },
-                                    onDelete: { beginDialog(.deleteNote(id: $0.id, title: $0.displayTitle)) })
+            GeometryReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        ForEach(treeRows) { row in
+                            switch row.content {
+                            case .folder(let path):
+                                ResearchFolderRow(
+                                    path: path,
+                                    name: Self.lastComponent(of: path),
+                                    depth: row.depth,
+                                    isCollapsed: collapsed.contains(path),
+                                    isSelected: isFolderSelected(path),
+                                    isRenaming: renamingFolderPath == path,
+                                    renamingText: $folderRenameText,
+                                    onToggle: { toggleCollapse(path) },
+                                    onSelect: { model.openResearchFolder(path) },
+                                    onBeginRename: {
+                                        folderRenameText = Self.lastComponent(of: path)
+                                        renamingFolderPath = path
+                                    },
+                                    onSubmitRename: { commitFolderRename(path: path) },
+                                    onNewNote: { kind in model.newNote(kind: kind, inFolder: path) },
+                                    onNewFolder: { beginNewFolder(parent: path) },
+                                    onDelete: {
+                                        let prefix = path + "/"
+                                        let count = model.notes.filter { $0.project == model.currentResearchID && ($0.folder == path || $0.folder.hasPrefix(prefix)) }.count
+                                        dialog = .deleteFolder(path: path, count: count)
+                                    }
+                                )
+                            case .note(let note):
+                                NoteRow(note: note, depth: row.depth,
+                                        onRename: { beginDialog(.renameNote(id: $0)) },
+                                        onDelete: { beginDialog(.deleteNote(id: $0.id, title: $0.displayTitle)) })
+                            }
                         }
+                        // 列表空白区域与底部留白都可作为根目录投放区：把文件夹拖到这里即与顶层文件夹平级。
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 36, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .overlay {
+                                if rootDropTargeted {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "arrow.up.to.line")
+                                            .font(.system(size: 10, weight: .medium))
+                                        Text(L("移到根目录"))
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .foregroundColor(model.theme.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(model.theme.accent.opacity(0.10)))
+                                }
+                            }
+                            .dropDestination(for: String.self) { items, _ in
+                                model.dropResearchItems(items, into: "")
+                            } isTargeted: { rootDropTargeted = $0 }
                     }
+                    .frame(minHeight: proxy.size.height, alignment: .top)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
+                    .padding(.bottom, 16)
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 2)
-                .padding(.bottom, 16)
             }
         }
     }
@@ -906,13 +931,7 @@ struct ResearchSidebarView: View {
     }
 
     private func isFolderSelected(_ path: String) -> Bool {
-        if model.isNoteGroupSession, model.noteSessionFolder == path { return true }
-        guard model.currentResearchFolder == path else { return false }
-        if model.isNoteWorkspace {
-            if model.noteSessionFolder != nil { return false }
-            if (model.noteDraft?.folder ?? "") == path { return false }
-        }
-        return true
+        model.isResearchFolderSelected(path)
     }
 
     private func toggleCollapse(_ path: String) {
@@ -999,6 +1018,7 @@ struct ResearchFolderRow: View {
     let onNewFolder: () -> Void
     let onDelete: () -> Void
     @State private var hovering = false
+    @State private var dropTargeted = false
     @FocusState private var renameFocused: Bool
 
     var body: some View {
@@ -1041,7 +1061,10 @@ struct ResearchFolderRow: View {
         .padding(.horizontal, 6)
         .frame(height: 27)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? model.theme.selection : (hovering ? model.theme.selection.opacity(0.4) : Color.clear)))
+        .background(RoundedRectangle(cornerRadius: 5).fill(
+            dropTargeted ? model.theme.accent.opacity(0.18)
+                : (isSelected ? model.theme.selection : (hovering ? model.theme.selection.opacity(0.4) : Color.clear))
+        ))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             guard !isRenaming else { return }
@@ -1052,7 +1075,7 @@ struct ResearchFolderRow: View {
             onSelect()
         }
         .onHover { hovering = $0 }
-        .help(L("资料文件夹 · 点击合并显示其中全部资料；右键可新建、重命名或删除；双击可直接改名"))
+        .help(L("资料文件夹 · 点击合并显示其中全部资料；拖动可移动位置，右键可新建、重命名或删除；双击可直接改名"))
         .draggable("ai-folder:\(path)") {
             HStack(spacing: 5) {
                 Image(systemName: "folder.fill")
@@ -1068,6 +1091,9 @@ struct ResearchFolderRow: View {
             .background(model.theme.editorBackground)
             .clipShape(RoundedRectangle(cornerRadius: 5))
         }
+        .dropDestination(for: String.self) { items, _ in
+            model.dropResearchItems(items, into: path)
+        } isTargeted: { dropTargeted = $0 }
         .contextMenu {
             Button(L("连续显示全部资料")) { model.openResearchFolder(path) }
             Divider()
@@ -1077,6 +1103,12 @@ struct ResearchFolderRow: View {
             Divider()
             Button(L("把整个文件夹发给 AI")) {
                 model.addResearchFolderContext(folder: path)
+            }
+            Menu(L("移到文件夹")) {
+                Button(L("根目录")) { model.moveResearchFolder(path: path, toParent: "") }
+                ForEach(model.researchFolders.filter { $0 != path && !$0.hasPrefix(path + "/") }, id: \.self) { folder in
+                    Button(folder) { model.moveResearchFolder(path: path, toParent: folder) }
+                }
             }
             Divider()
             Button(L("新建子文件夹")) { onNewFolder() }
