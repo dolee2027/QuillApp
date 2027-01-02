@@ -29,6 +29,8 @@ struct AIPanelView: View {
             let composerHeight = AIComposerMetrics.clamp(model.settings.aiComposerHeight,
                                                          min: AIComposerMetrics.minComposerHeight,
                                                          max: maxHeight)
+            // 弹层浮在输入区上方，限制其高度以免越过 AI 栏顶部。
+            let popupMaxHeight = max(88, min(176, geo.size.height - composerHeight - 76))
             VStack(spacing: 0) {
                 AIPanelHeader()
                 HLine()
@@ -51,7 +53,8 @@ struct AIPanelView: View {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     AIComposerView(editor: model.isNoteWorkspace ? model.noteEditor : model.editor,
-                                   voice: model.voiceInput)
+                                   voice: model.voiceInput,
+                                   popupMaxHeight: popupMaxHeight)
                         .id(model.isNoteWorkspace ? "note-composer" : "writing-composer")
                 }
                 .frame(height: composerHeight)

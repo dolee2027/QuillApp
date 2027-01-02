@@ -366,10 +366,20 @@ struct AIComposerTextView: NSViewRepresentable {
 
 // MARK: - Composer
 
+/// 把 @ / / 弹层的底边对齐到输入框顶边上方，不占用输入区固定高度。
+private extension VerticalAlignment {
+    enum PopupAboveComposer: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.top] }
+    }
+    static let popupAboveComposer = VerticalAlignment(PopupAboveComposer.self)
+}
+
 struct AIComposerView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var editor: EditorController
     @ObservedObject var voice: VoiceInputController
+    /// 弹层列表的最大高度，由 AI 栏按输入区上方剩余空间给出。
+    var popupMaxHeight: CGFloat = 176
 
     @State private var focusToken = 0
     @State private var isDropTargeted = false
@@ -409,8 +419,12 @@ struct AIComposerView: View {
             if let hint = voice.hintText {
                 voiceHint(hint)
             }
-            popupArea
             composerCard
+                .overlay(alignment: Alignment(horizontal: .leading, vertical: .popupAboveComposer)) {
+                    popupArea
+                        .padding(.bottom, 7)
+                        .alignmentGuide(.popupAboveComposer) { d in d[.bottom] }
+                }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -551,11 +565,12 @@ struct AIComposerView: View {
                 .padding(.horizontal, 5)
                 .padding(.bottom, 6)
             }
-            .frame(maxHeight: 176)
+            .frame(maxHeight: popupMaxHeight)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(model.theme.composerFill))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(model.theme.composerStroke, lineWidth: 1))
+        .shadow(color: .black.opacity(model.theme.isDark ? 0.38 : 0.14), radius: 12, y: 4)
     }
 
     private var mentionQuery: String? {
