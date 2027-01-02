@@ -59,8 +59,9 @@ git fetch --tags
 | 0.5.17 | 33 | `v0.5.17` | 2027-01-01 | `Quill-0.5.17-macOS-universal.zip` | 工程与项目层级显示（左上角「工程名/项目名」）、最近工程 / 最近项目二级子菜单、Finder 改名后工程名自适应；Universal（x86_64 + arm64）；SHA-256 `48fc6595151a1aa058598696272fca93ce3f2f0015bf7f9136a80eb802795834`；ad-hoc 签名、未公证 |
 
 | 0.5.18 | 34 | `v0.5.18` | 2027-01-02 | `Quill-0.5.18-macOS-universal.zip` | 资料库来源三路并列（最近工程 / 磁盘工程包 / Markdown 文件夹）、合并导入并可挂载到「外脑」文件夹、Markdown 文件夹目录与图片导入、重命名写作项目、资料文件夹行内改名；Universal（x86_64 + arm64）；SHA-256 `9226fd6c9d9737c3b59f02451c357f8b71f2ccd1c0efd7b73946d682fac92132`；ad-hoc 签名、未公证 |
+| 0.5.19 | 35 | `v0.5.19` | 2027-01-02 | `Quill-0.5.19-macOS-universal.zip` | Word 版 pandoc AST 解析与编号层级还原、「编辑 → 文本整理」菜单与导入时整理、撤销批次、AI 逐段深度整理、资料栏排序、资料侧 Scrivenings 合并显示与项目/资料统一轻分隔线；Universal（x86_64 + arm64）；SHA-256 `481783e8cb8a91c029eab4bf073189407ff9d6dd0ededf5c3c1f89f1d738bc24`；ad-hoc 签名、未公证 |
 
-> 当前 `main` 的 `VERSION` 为 `0.5.18`（build 34），已发布 tag `v0.5.18` 与 `Quill-0.5.18-macOS-universal.zip`；GitHub Releases 仅保留最新版，旧版 Release 与标签已清理；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
+> 当前 `main` 的 `VERSION` 为 `0.5.19`（build 35），已打包 `Quill-0.5.19-macOS-universal.zip`；待发布 tag `v0.5.19` 与 GitHub Release；后续版本请更新 `VERSION` 与 `CHANGELOG.md` 后按上述流程发布新 tag。
 
 ## 注意事项
 
